@@ -1,4 +1,4 @@
-# minipipe v2.4
+# minipipe
 
 One .exe. No installer, no login, no dependencies, no cloud. It listens to your mic **and**
 everything you hear, cuts it into speech segments with Silero VAD, transcribes them locally with
