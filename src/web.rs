@@ -1,0 +1,307 @@
+// Tiny std-only HTTP server: embedded UI (log + settings pages), JSON API, audio files.
+
+use crate::settings::SettingsStore;
+use crate::store::{json_str, now, ymd, Store};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+/// Live partial transcripts, one slot per source; the VAD pump updates them while a
+/// segment is still recording, the log page shows them dimmed. `app` holds the partial for
+/// whatever per-app system-audio source is speaking (its name travels in `LiveSlot::src`).
+#[derive(Default)]
+pub struct Live {
+    pub mic: Mutex<LiveSlot>,
+    pub system: Mutex<LiveSlot>,
+    pub file: Mutex<LiveSlot>,
+    pub app: Mutex<LiveSlot>,
+}
+
+#[derive(Clone, Default)]
+pub struct LiveSlot { pub text: String, pub ts: i64, pub gen: u64, pub src: String }
+
+pub struct WebCtx {
+    pub store: Arc<Store>,
+    pub set: Arc<SettingsStore>,
+    pub paused: Arc<AtomicBool>,
+    pub models: Arc<tinyasr::Models>,
+    pub live: Arc<Live>,
+    pub started: Instant,
+}
+
+pub fn serve(ctx: Arc<WebCtx>, ui: &'static str, settings_ui: &'static str, listener: std::net::TcpListener, status: Arc<AtomicUsize>) {
+    crate::logln!("web: http://127.0.0.1:{}", listener.local_addr().map(|a| a.port()).unwrap_or(0));
+    for s in listener.incoming() {
+        let Ok(mut s) = s else { continue };
+        let ctx = ctx.clone();
+        let status = status.clone();
+        std::thread::spawn(move || { let _ = handle(&mut s, &ctx, ui, settings_ui, &status); });
+    }
+}
+
+fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui: &str, status: &Arc<AtomicUsize>) -> std::io::Result<()> {
+    let mut buf = Vec::with_capacity(8192);
+    let mut tmp = [0u8; 8192];
+    let req = loop {
+        let n = s.read(&mut tmp)?;
+        if n == 0 { return Ok(()); }
+        buf.extend_from_slice(&tmp[..n]);
+        if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.len() > 65536 { break buf.clone(); }
+    };
+    let head = String::from_utf8_lossy(&req).to_string();
+    let mut lines = head.lines();
+    let request = lines.next().unwrap_or("").to_string();
+    let mut parts = request.split(' ');
+    let method = parts.next().unwrap_or("").to_string();
+    let raw = parts.next().unwrap_or("/");
+    let (path, qs) = match raw.split_once('?') {
+        Some((p, q)) => (p.to_string(), q.to_string()),
+        None => (raw.to_string(), String::new()),
+    };
+
+    if path == "/" || path == "/index.html" {
+        return resp(s, "text/html; charset=utf-8", ui.as_bytes());
+    }
+    if path == "/settings" {
+        return resp(s, "text/html; charset=utf-8", settings_ui.as_bytes());
+    }
+    if path == "/api/log" {
+        let q = param(&qs, "q").unwrap_or_default();
+        let since = param(&qs, "since").and_then(|v| v.parse::<i64>().ok()).unwrap_or(now() - 7 * 86400);
+        let limit = param(&qs, "limit").and_then(|v| v.parse::<usize>().ok()).unwrap_or(500);
+        let rows = ctx.store.query(&q, since, limit);
+        let mut out = String::from("[");
+        for (i, e) in rows.iter().enumerate() {
+            if i > 0 { out.push(','); }
+            let url = if e.file.is_empty() { "null".to_string() } else { json_str(&format!("/audio/{}", e.file)) };
+            out.push_str(&format!("{{\"t\":{},\"src\":{},\"dur\":{:.2},\"text\":{},\"url\":{}}}",
+                e.t, json_str(&e.src), e.dur, json_str(&e.text), url));
+        }
+        out.push(']');
+        return resp(s, "application/json", out.as_bytes());
+    }
+    if path == "/api/live" {
+        let mut out = String::from("{\"mic\":");
+        out.push_str(&live_json(&ctx.live.mic));
+        out.push_str(",\"system\":");
+        out.push_str(&live_json(&ctx.live.system));
+        out.push_str(",\"file\":");
+        out.push_str(&live_json(&ctx.live.file));
+        out.push_str(",\"app\":");
+        out.push_str(&live_json(&ctx.live.app));
+        out.push('}');
+        return resp(s, "application/json", out.as_bytes());
+    }
+    if path == "/api/settings" {
+        if method == "POST" {
+            let body = read_body(s, &req);
+            let obj = crate::store::parse_object(&String::from_utf8_lossy(&body));
+            let s2 = ctx.set.set(&obj);
+            crate::logln!("settings: {}", s2.json());
+            return resp(s, "application/json", s2.json().as_bytes());
+        }
+        return resp(s, "application/json", ctx.set.get().json().as_bytes());
+    }
+    if path == "/api/pause" {
+        let p = param(&qs, "on").map(|v| v == "1").unwrap_or(false);
+        ctx.paused.store(p, Ordering::Relaxed);
+        crate::logln!("ui: logging {}", if p { "paused" } else { "resumed" });
+        return resp(s, "application/json", format!("{{\"paused\":{p}}}").as_bytes());
+    }
+    if path == "/api/prune" {
+        let n = ctx.store.prune(ctx.set.get().days);
+        return resp(s, "application/json", format!("{{\"removed\":{n}}}").as_bytes());
+    }
+    if path == "/api/delete_audio" {
+        let n = ctx.store.delete_all_audio();
+        crate::logln!("ui: deleted all audio ({n} files)");
+        return resp(s, "application/json", format!("{{\"removed\":{n}}}").as_bytes());
+    }
+    if path == "/api/devices" {
+        let mic = crate::capture::list_devices(1);
+        let sys = crate::capture::list_devices(0);
+        let mut out = String::from("{\"mic\":[");
+        for (i, (id, name)) in mic.iter().enumerate() {
+            if i > 0 { out.push(','); }
+            out.push_str(&format!("{{\"id\":{},\"name\":{}}}", json_str(id), json_str(name)));
+        }
+        out.push_str("],\"system\":[");
+        for (i, (id, name)) in sys.iter().enumerate() {
+            if i > 0 { out.push(','); }
+            out.push_str(&format!("{{\"id\":{},\"name\":{}}}", json_str(id), json_str(name)));
+        }
+        out.push_str("]}");
+        return resp(s, "application/json", out.as_bytes());
+    }
+    if path == "/api/sessions" {
+        // audio sessions for the per-app system-audio picker: one row per distinct program
+        let mut seen: Vec<(String, String, bool)> = Vec::new(); // (exe, display name, active)
+        for (pid, name, exe, active) in crate::capture::list_sessions() {
+            let key = if exe.is_empty() { format!("pid:{pid}") } else { exe.to_lowercase() };
+            if let Some(row) = seen.iter_mut().find(|r| !r.0.is_empty() && r.0.to_lowercase() == key) {
+                row.2 |= active;
+                continue;
+            }
+            seen.push((exe.clone(), name, active));
+        }
+        let mut out = String::from("{\"apps\":[");
+        for (i, (exe, name, active)) in seen.iter().enumerate() {
+            if i > 0 { out.push(','); }
+            out.push_str(&format!("{{\"exe\":{},\"name\":{},\"active\":{}}}", json_str(exe), json_str(name), active));
+        }
+        out.push_str("]}");
+        return resp(s, "application/json", out.as_bytes());
+    }
+    if path == "/api/levels" {
+        let body = format!("{{\"mic\":{:.4},\"system\":{:.4}}}",
+            crate::capture::level_bits("mic"), crate::capture::level_bits("system"));
+        return resp(s, "application/json", body.as_bytes());
+    }
+    if path == "/api/test" {
+        // capture 3 s from the chosen device and run it through tinyasr right here
+        let src = param(&qs, "src").unwrap_or_else(|| "mic".into());
+        let conf = ctx.set.get();
+        let (dataflow, loopback, dev) = if src == "system" { (0u32, true, conf.sys_dev.clone()) } else { (1, false, conf.mic_dev.clone()) };
+        let pcm = crate::capture::capture_burst(dataflow, loopback, dev, 3);
+        let text = if pcm.is_empty() {
+            "(no audio captured — check the device and the level meter)".to_string()
+        } else {
+            match tinyasr::Transcription::new(&ctx.models, &conf.lang, conf.beam.max(1) as usize) {
+                Ok(mut tr) => {
+                    tr.push(&pcm);
+                    tr.finish();
+                    let mut out = String::new();
+                    for words in tr {
+                        for w in &words {
+                            if !out.is_empty() && !w.join { out.push(' '); }
+                            out.push_str(&w.text);
+                        }
+                    }
+                    if out.trim().is_empty() { "(3 s captured, but no speech heard)".to_string() } else { out }
+                }
+                Err(e) => format!("transcribe failed: {e}"),
+            }
+        };
+        return resp(s, "application/json", format!("{{\"text\":{}}}", json_str(&text)).as_bytes());
+    }
+    if path == "/api/status" {
+        let (today, text_bytes, audio_bytes) = ctx.store.usage();
+        let st = |src: &str| crate::capture::state(src);
+        let body = format!(
+            "{{\"entries\":{},\"entries_today\":{},\"text_bytes\":{},\"audio_bytes\":{},\"audio_on\":{},\
+             \"paused\":{},\"uptime_s\":{},\"speed_x\":{:.1},\"version\":{},\"threads\":{},\
+             \"mic_state\":{},\"sys_state\":{}}}",
+            status.load(Ordering::Relaxed), today, text_bytes, audio_bytes, ctx.set.get().audio,
+            ctx.paused.load(Ordering::Relaxed), ctx.started.elapsed().as_secs(),
+            crate::speed_x(), env!("CARGO_PKG_VERSION"), ctx.set.get().threads,
+            st("mic"), st("system"));
+        return resp(s, "application/json", body.as_bytes());
+    }
+    if path == "/api/logtail" {
+        // last 50 lines of minipipe.log, for the diagnostics panel
+        let path = ctx.store.dir.parent().map(|d| d.join("minipipe.log")).unwrap_or_else(|| std::path::PathBuf::from("minipipe.log"));
+        let body = std::fs::read_to_string(&path).unwrap_or_else(|_| "(no log file)".to_string());
+        let tail: Vec<&str> = body.lines().rev().take(50).collect();
+        let mut out = String::new();
+        for l in tail.iter().rev() {
+            out.push_str(&json_str(l));
+            out.push('\n');
+        }
+        return resp(s, "text/plain; charset=utf-8", out.as_bytes());
+    }
+    if path == "/api/export" {
+        // every JSONL day, concatenated — one downloadable backup file
+        let mut out = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(ctx.store.dir.join("log")) {
+            let mut files: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+            files.sort();
+            for f in files {
+                if let Ok(body) = std::fs::read(&f) { out.extend_from_slice(&body); }
+            }
+        }
+        let mut resp_buf = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nContent-Disposition: attachment; filename=\"minipipe-export-{}.jsonl\"\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+            ymd(now()), out.len()).into_bytes();
+        resp_buf.extend_from_slice(&out);
+        s.write_all(&resp_buf)?;
+        return Ok(());
+    }
+    if path == "/api/import" && method == "POST" {
+        let body = read_body(s, &req);
+        let n = ctx.store.import(&String::from_utf8_lossy(&body));
+        return resp(s, "application/json", format!("{{\"added\":{n}}}").as_bytes());
+    }
+    if let Some(rel) = path.strip_prefix("/audio/") {
+        if rel.contains("..") || rel.contains('\\') {
+            return resp(s, "text/plain", b"bad path");
+        }
+        let full = ctx.store.dir.join("audio").join(rel);
+        if let Ok(bytes) = std::fs::read(&full) {
+            return resp(s, "audio/wav", &bytes);
+        }
+        return resp(s, "text/plain", b"not found");
+    }
+    resp(s, "text/plain", b"not found")
+}
+
+fn live_json(slot: &Mutex<LiveSlot>) -> String {
+    let g = slot.lock().unwrap();
+    format!("{{\"text\":{},\"ts\":{},\"src\":{}}}", json_str(&g.text), g.ts, json_str(&g.src))
+}
+
+/// Read the body of an already-header-parsed request.
+fn read_body(s: &mut std::net::TcpStream, head: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(head).to_lowercase();
+    let len: usize = text.lines()
+        .find_map(|l| l.strip_prefix("content-length:"))
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(0);
+    let mut have = head.len();
+    let mut out = head.to_vec();
+    let mut tmp = [0u8; 8192];
+    while have < len {
+        match s.read(&mut tmp) { Ok(0) | Err(_) => break, Ok(n) => { out.extend_from_slice(&tmp[..n]); have += n; } }
+    }
+    out
+}
+
+fn param(qs: &str, key: &str) -> Option<String> {
+    qs.split('&').find_map(|pair| {
+        let mut it = pair.splitn(2, '=');
+        match (it.next(), it.next()) {
+            (Some(k), Some(v)) if k == key => Some(urldecode(v)),
+            _ => None,
+        }
+    })
+}
+
+fn urldecode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' if i + 2 < b.len() => { out.push(hex(b[i + 1]) * 16 + hex(b[i + 2])); i += 3; }
+            b'+' => { out.push(b' '); i += 1; }
+            c => { out.push(c); i += 1; }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex(c: u8) -> u8 {
+    match c {
+        b'0'..=b'9' => c - b'0',
+        b'a'..=b'f' => c - b'a' + 10,
+        b'A'..=b'F' => c - b'A' + 10,
+        _ => 0,
+    }
+}
+
+fn resp(s: &mut std::net::TcpStream, ctype: &str, body: &[u8]) -> std::io::Result<()> {
+    let head = format!("HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", body.len());
+    s.write_all(head.as_bytes())?;
+    s.write_all(body)?;
+    Ok(())
+}
