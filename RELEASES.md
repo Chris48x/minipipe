@@ -1,0 +1,131 @@
+# Releases
+
+What shipped, and — more usefully — what has actually been *confirmed working*.
+
+Every release lists its verification status. "Built" means it compiles and passes `cargo test`.
+"Confirmed" means Chris ran it on his own Windows machine and reported the behaviour back. Those
+are not the same thing, and conflating them is how v2.7 shipped a bug that silently discarded all
+system audio.
+
+## Verification levels
+
+| Level | Meaning |
+|---|---|
+| Built | compiles (native + `x86_64-pc-windows-gnu`), `cargo test --release` passes |
+| Smoke | ran on Windows, started, captured, logged |
+| Confirmed | specific behaviour observed and reported by Chris on real hardware |
+| Untested | never run on Windows at all |
+
+---
+
+## v2.9 — background mode, device pickers removed
+
+**Status: Built. Not yet run on Windows.**
+
+### Added
+- **Background mode** (`bg` setting, checkbox in Settings → Transcription, toggle in the tray menu).
+  Forces live partials off and beam width to 1. It's a modifier, not a replacement: your own `beam`
+  and `live` values are untouched, so switching it off restores exactly what was there before.
+
+  Why: measured from Chris's own log (192 min of audio across several sessions), full-text decode
+  was only **3.6% of one core** — the real cost was **live partials**, which re-decode the newest
+  12 s every 2 s and never appear in the log. They accounted for **5,517 partial decodes covering
+  1,103 min of audio**, i.e. **69% of all decode CPU**. Separately, beam 1 measured **3.7× faster**
+  than beam 8 on his machine (71× vs 19× realtime). Together: ~22.5 min of decode work → ~1.9 min,
+  roughly **1% of one core**.
+
+  Not measured: the accuracy cost of beam 1 vs beam 8. His log shows beam-1 segments transcribing
+  fine, but "fine" is not "identical". Don't assume they're equivalent.
+
+### Removed
+- **Per-device selection** (the `mic_dev` / `sys_dev` dropdowns and the "Refresh devices" button).
+  minipipe now always uses the Windows default device for each source; change defaults in the sound
+  panel and it follows.
+
+  This was broken, not merely redundant. The friendly-name lookup called
+  `IMMDevice::Activate::<IPropertyStore>`, but `Activate` QIs the device for an *audio client*
+  interface (`IAudioClient`, `IAudioCaptureClient`, …) — not a property store. Every lookup came
+  back empty, and the fallback constant `"device"` filled every row, so the dropdown listed the same
+  word over and over. Visible in Chris's log as `capture[system]:  ({0.0.0.00000000}.{…})` — the
+  empty name before the id — plus repeated
+  `capture: friendly-name lookup returned vt=0 (…activate/getvalue failed)`.
+
+  Fixed anyway (`OpenPropertyStore(STGM_READ)`, the documented call), since the same lookup names
+  the device in the log. The picker is gone because a saved device id could silently point at a
+  device that no longer existed, and "use the default" is the one answer that is always true.
+
+### Fixed
+- **Tray checkmarks.** `MF_CHECKED` was applied to `IDM_PAUSE` unconditionally, so "Pause logging"
+  always appeared ticked and "Start with Windows" never did. Now honours the per-item flag.
+
+### Tests
+`cargo test --release` — 3 passed. New: `settings_roundtrip`, which pins the hand-rolled settings
+JSON (no serde, so a misplaced placeholder silently drops a setting) and asserts that background mode
+overrides `beam`/`live` without destroying them.
+
+---
+
+## v2.8 — one-click language install
+
+**Status: Smoke-tested on Windows. Confirmed: model install, download, hot-swap, Bulgarian decoding.**
+
+- `src/models.rs`: live listing of the tinyasr models folder from GitHub (not a hardcoded table —
+  filenames aren't language codes like `bg-sr-hr-bs-sl-mk`), download + gunzip to a `.part` file then
+  rename, `Slot = RwLock<Arc<Models>>` for runtime hot-swap, `tinypar.tpar` auto-detected.
+- Endpoints `/api/models`, `/api/models/install`, `/api/models/use`; a `model` settings key.
+- tinyasr **vendored** rather than taken from crates.io: Chris's published `tinyasr 0.1.0` predates
+  `Models::load_file`, so the crates.io version doesn't build.
+
+### Confirmed on Chris's machine (2027-01-01 log)
+- `minipipe: installed bg-sr-hr-bs-sl-mk.tzf (languages: bg, sr, sr_latn, hr, bs, sl, mk)` — install
+  and language detection work.
+- It actually transcribed Bulgarian: `Защото имаме способността да крипцията…`
+- Hot-swap back to the built-in and forward again both worked.
+- Music skipping fired correctly (`35.7s skipped as music (flatness 0.089)`).
+- Echo suppression fired: `45.5s dropped as echo of [mic] at +17s`.
+
+### Still unconfirmed
+- **French (`fr-de`) has never been verified to decode.** It loads, reports `langs: [fr, de]` and
+  becomes active, but no real French test audio was ever available. Bulgarian working is evidence
+  the mechanism works, not evidence French works.
+
+---
+
+## v2.7 — per-app tagging removed
+
+**Status: Confirmed on Windows.**
+
+Per-app audio tagging was ripped out entirely. Root cause of Chris's "nothing seems to be loading":
+`list_sessions()` kept only sessions that were `Active` *and* had a readable stream volume, but `vol`
+defaulted to **−100 dB** when the `IAudioStreamVolume` cast or `GetAllVolumes` failed, and the filter
+was `vol <= -80 → skip`. When the list came back empty the loop did `acc.clear(); carry.clear();
+continue;` — silently discarding all system audio, forever.
+
+System audio is now the plain WASAPI loopback mix tagged `system`. Channel simplified from
+`Sender<(String, Vec<f32>)>` to `Sender<Vec<f32>>`.
+
+Confirmed: system audio logs continuously in every session since.
+
+---
+
+## Earlier
+
+v1 → v2.6 are in `PROGRESSION.md` (kept out of the repo; it's a working bug history, not docs).
+
+## Dependencies
+
+53 crates, all checked against RustSec — zero findings.
+
+- `ureq 3.6.1` with `rustls-no-provider` + `rustls-webpki-roots`, plus `rustls 0.23.49` with `ring`
+  — avoids aws-lc-rs, which needs cmake/nasm for a static Windows build. Provider installed by hand
+  in `main()`.
+- `flate2 1.2.0` (`rust_backend`), `serde_json 1.0.145`, `windows 0.101.0`.
+- `tinyasr` vendored by path.
+
+Known wart: `rustls::crypto::ring::default_provider` is deprecated (no post-quantum support).
+
+## Workflow
+
+Work lands in the private `minipipe-dev` repo first. A release is promoted to the public
+`minipipe` repo only after Chris has built and run it on Windows and the verification level above is
+updated to match what he actually observed.

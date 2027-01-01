@@ -105,26 +105,30 @@ textarea{width:100%;font:12px ui-monospace,Consolas,monospace;height:70px}
   <div class="row">
     <label class="inline"><input type="checkbox" id="mic"> Mic</label>
     <div class="meter"><i id="m_mic"></i></div>
-    <select id="mic_dev" style="max-width:280px"></select>
     <button id="test_mic">Test (3 s)</button>
   </div>
   <div class="row">
     <label class="inline"><input type="checkbox" id="system"> System audio</label>
     <div class="meter"><i id="m_system"></i></div>
-    <select id="sys_dev" style="max-width:280px"></select>
     <button id="test_system">Test (3 s)</button>
   </div>
   <div class="row">
-    <button id="refresh_dev">Refresh devices</button>
     <span class="hint" id="testout" style="flex:1"></span>
   </div>
-  <div class="hint">System audio is the mix coming out of your speakers (WASAPI loopback), logged
-  as one source. A bar that never moves means the device itself is silent or muted — not minipipe.
-  Test captures 3 s and transcribes them on the spot.</div>
+  <div class="hint">Both sources use your Windows default device — switch defaults in the sound
+  panel and minipipe follows. System audio is the mix coming out of your speakers (WASAPI loopback),
+  logged as one source. A bar that never moves means the device itself is silent or muted — not
+  minipipe. Test captures 3 s and transcribes them on the spot.</div>
 </section>
 
 <section>
   <h2>Transcription</h2>
+  <div class="row">
+    <label class="inline"><input type="checkbox" id="bg"> Background mode</label>
+    <span class="hint">Log quietly for long runs: no live partials, greedy decoding. Roughly
+    12× less decode CPU than live + beam 8 on the same audio. Text still lands in the log, just
+    a few seconds after you stop talking instead of as you speak.</span>
+  </div>
   <div class="row">
     <label>Language
       <select id="lang"></select>
@@ -241,12 +245,14 @@ async function init(){
   $('#mic').checked=s.mic; $('#system').checked=s.system;
   await modellist(s);
   $('#beam').value=s.beam; $('#live').checked=s.live; $('#music_skip').checked=!!s.music_skip;
+  $('#bg').checked=!!s.bg;
+  // background mode overrides both; grey them out so it's clear which one is in charge
+  $('#beam').disabled=s.bg; $('#live').disabled=s.bg;
   $('#trail').value=s.trail_ms; $('#trail_v').textContent=s.trail_ms;
   $('#max_s').value=s.max_s; $('#max_v').textContent=s.max_s;
   $('#audio').checked=s.audio; $('#days').value=s.days;
   $('#port').value=s.port; $('#threads').value=s.threads;
   $('#browser').checked=s.browser; $('#autostart').checked=s.autostart;
-  await devices(s);
 }
 
 // --- recognizers: installed ones drive the dropdowns, GitHub's list drives the installer ---
@@ -297,6 +303,10 @@ $('#lang').onchange=e=>save({lang:e.target.value});
 $('#beam').onchange=e=>save({beam:+e.target.value});
 $('#live').onchange=e=>save({live:e.target.checked});
 $('#music_skip').onchange=e=>save({music_skip:e.target.checked});
+$('#bg').onchange=async e=>{
+  await save({bg:e.target.checked});
+  $('#beam').disabled=e.target.checked; $('#live').disabled=e.target.checked;
+};
 $('#trail').oninput=e=>$('#trail_v').textContent=e.target.value;
 $('#trail').onchange=e=>save({trail_ms:+e.target.value});
 $('#max_s').oninput=e=>$('#max_v').textContent=e.target.value;
@@ -307,22 +317,11 @@ $('#port').onchange=e=>save({port:+e.target.value});
 $('#threads').onchange=e=>save({threads:+e.target.value});
 $('#browser').onchange=e=>save({browser:e.target.checked});
 $('#autostart').onchange=e=>save({autostart:e.target.checked});
-$('#mic_dev').onchange=e=>save({mic_dev:e.target.value});
-$('#sys_dev').onchange=e=>save({sys_dev:e.target.value});
-
-// --- device dropdowns with friendly names ---
-async function devices(conf){
-  let d;
-  try{ d=await (await fetch('/api/devices')).json(); }catch(e){ return; }
-  const fill=(sel,list,cur)=>{
-    sel.innerHTML='<option value="">Default device</option>'+
-      list.map(x=>`<option value="${x.id}" ${x.id===cur?'selected':''}>${x.name.replace(/[<>]/g,'')}</option>`).join('');
-    if(cur && !list.some(x=>x.id===cur)) sel.innerHTML+=`<option value="${cur}" selected>saved device (not present)</option>`;
-  };
-  fill($('#mic_dev'),d.mic||[],conf?conf.mic_dev:'');
-  fill($('#sys_dev'),d.system||[],conf?conf.sys_dev:'');
-}
-$('#refresh_dev').onclick=async()=>{ await devices(); toast('devices refreshed'); };
+// Device pickers are gone: minipipe always uses the Windows default device for each source.
+// Per-device selection never worked usefully — the friendly-name lookup returned empty for every
+// endpoint, so the dropdown listed the same fallback word over and over, and a saved id could
+// silently point at a device that no longer existed. Switching defaults in the sound panel is the
+// one place that is always true, so that is what we follow.
 
 // --- level meters, ~4×/s ---
 async function levels(){

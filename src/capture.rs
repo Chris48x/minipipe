@@ -98,8 +98,14 @@ mod imp {
     /// The previous "raw" reinterpretation had these swapped — it read vt+reserved as the string
     /// pointer and the pointer's low 16 bits as vt, so every lookup fell through to the catch-all.
     fn friendly_name(dev: &IMMDevice) -> (String, u16) {
+        use windows::Win32::System::Com::STGM_READ;
         use windows::Win32::System::Variant::{VARENUM, VT_BSTR, VT_LPWSTR};
-        let store: IPropertyStore = match unsafe { dev.Activate(CLSCTX_ALL, None) } {
+        // IMMDevice::Activate<T> QIs the device for an *audio client* interface (IAudioClient,
+        // IAudioCaptureClient, …). Asking it for IPropertyStore gets you an interface that has no
+        // GetValue worth the name, so every lookup came back empty and the UI fell through to the
+        // literal fallback "device" for every row — which is what Chris saw: the same word over and
+        // over. OpenPropertyStore is the documented way to get the store.
+        let store: IPropertyStore = match unsafe { dev.OpenPropertyStore(STGM_READ) } {
             Ok(s) => s,
             Err(_) => return (String::new(), 0),
         };

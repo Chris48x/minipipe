@@ -24,6 +24,12 @@ pub struct Settings {
     pub mic_dev: String, // device id ("", = default endpoint)
     pub sys_dev: String, // device id ("", = default endpoint)
     pub model: String,   // recognizer file in <data>/models ("", = the built-in en-ru-uk)
+    /// Background mode: log quietly and cheaply instead of transcribing in real time.
+    /// Forces live partials off and beam to 1, without overwriting the user's own beam/live
+    /// settings — toggling it off must put back exactly what was there before.
+    /// Measured on Chris's machine (192 min of audio): live partials were 69% of all decode CPU
+    /// and beam 8 was 3.7x slower per second than beam 1, so this cuts decode work ~12x.
+    pub bg: bool,
 }
 
 impl Default for Settings {
@@ -32,16 +38,26 @@ impl Default for Settings {
             mic: true, system: true, lang: "en".into(), trail_ms: 800, max_s: 60, days: 30,
             port: 8421, browser: true, autostart: false,
             audio: false, beam: 4, live: true, threads: 0, music_skip: false,
-            mic_dev: String::new(), sys_dev: String::new(), model: String::new(),
+            mic_dev: String::new(), sys_dev: String::new(), model: String::new(), bg: false,
         }
     }
 }
 
 impl Settings {
+    /// The beam width actually used: 1 (greedy) in background mode.
+    pub fn eff_beam(&self) -> u32 { if self.bg { 1 } else { self.beam.max(1) } }
+    /// Whether live partials run: never in background mode.
+    pub fn eff_live(&self) -> bool { self.live && !self.bg }
     pub fn load(path: &Path) -> Settings {
+        match fs::read_to_string(path) {
+            Ok(body) => Settings::load_from_str(&body),
+            Err(_) => Settings::default(),
+        }
+    }
+
+    pub fn load_from_str(body: &str) -> Settings {
         let mut s = Settings::default();
-        let Ok(body) = fs::read_to_string(path) else { return s };
-        for (k, v) in crate::store::parse_object(&body) {
+        for (k, v) in crate::store::parse_object(body) {
             match k.as_str() {
                 "mic" => s.mic = v == "true",
                 "system" => s.system = v == "true",
@@ -60,6 +76,7 @@ impl Settings {
                 "mic_dev" => s.mic_dev = v,
                 "sys_dev" => s.sys_dev = v,
                 "model" => s.model = v,
+                "bg" => s.bg = v == "true",
                 _ => {}
             }
         }
@@ -72,10 +89,10 @@ impl Settings {
 
     pub fn json(&self) -> String {
         format!(
-            "{{\"mic\":{},\"system\":{},\"lang\":{},\"trail_ms\":{},\"max_s\":{},\"days\":{},\"port\":{},\"browser\":{},\"autostart\":{},\"audio\":{},\"beam\":{},\"live\":{},\"threads\":{},\"music_skip\":{},\"mic_dev\":{},\"sys_dev\":{},\"model\":{}}}",
+            "{{\"mic\":{},\"system\":{},\"lang\":{},\"trail_ms\":{},\"max_s\":{},\"days\":{},\"port\":{},\"browser\":{},\"autostart\":{},\"audio\":{},\"beam\":{},\"live\":{},\"threads\":{},\"music_skip\":{},\"mic_dev\":{},\"sys_dev\":{},\"model\":{},\"bg\":{}}}",
             self.mic, self.system, crate::store::json_str(&self.lang), self.trail_ms, self.max_s, self.days, self.port, self.browser, self.autostart,
             self.audio, self.beam, self.live, self.threads, self.music_skip,
-            crate::store::json_str(&self.mic_dev), crate::store::json_str(&self.sys_dev), crate::store::json_str(&self.model)
+            crate::store::json_str(&self.mic_dev), crate::store::json_str(&self.sys_dev), crate::store::json_str(&self.model), self.bg
         )
     }
 
@@ -100,6 +117,7 @@ impl Settings {
                 "mic_dev" => self.mic_dev = v.clone(),
                 "sys_dev" => self.sys_dev = v.clone(),
                 "model" => self.model = v.clone(),
+                "bg" => self.bg = v == "true",
                 _ => {}
             }
         }
