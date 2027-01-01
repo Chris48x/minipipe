@@ -228,7 +228,7 @@ document.addEventListener('alpine:init', () => {
     },
     async togglePause() {
       this.paused = !this.paused;
-      try { await fetch('/api/pause?on=' + (this.paused ? 1 : 0)); } catch (e) { this.paused = !this.paused; return; }
+      try { await this.post('/api/pause?on=' + (this.paused ? 1 : 0)); } catch (e) { this.paused = !this.paused; return; }
       this.lastJson = ''; this.load();
     },
   }));
@@ -241,7 +241,7 @@ document.addEventListener('alpine:init', () => {
     langs: ['en'], installed: [], avail: [],
     pick: '', modelmsg: '', installing: false,
     importbox: '', testout: '', testSrc: '',
-    st: { version: '0', entries_today: 0, speed_x: 0, mic_state: 0, sys_state: 0, text_bytes: 0, audio_bytes: 0, audio_on: false },
+    st: { version: '0', entries_today: 0, speed_x: 0, mic_state: 0, sys_state: 0, text_bytes: 0, audio_bytes: 0, audio_on: false, backlog_s: 0 },
     logtail: '',
 
     init() {
@@ -294,7 +294,7 @@ document.addEventListener('alpine:init', () => {
     async test(src) {
       this.testSrc = src; this.testout = 'capturing 3 s…';
       try {
-        const r = await (await fetch('/api/test?src=' + src)).json();
+        const r = await (await fetch('/api/test?src=' + src, { method: 'POST' })).json();
         this.testout = r.text ? '\u201c' + r.text + '\u201d' : 'nothing heard';
       } catch (e) { this.testout = 'test failed'; }
     },
@@ -316,11 +316,11 @@ document.addEventListener('alpine:init', () => {
     },
 
     async prune() {
-      try { const r = await (await fetch('/api/prune')).json(); this.toast('Removed ' + r.removed + ' old audio files'); }
+      try { const r = await (await this.post('/api/prune')).json(); this.toast('Removed ' + r.removed + ' old audio files'); }
       catch (e) { this.toast('Prune failed', 'err'); }
     },
     async delall() {
-      try { const r = await (await fetch('/api/delete_audio')).json(); this.toast('Deleted ' + r.removed + ' audio files'); }
+      try { const r = await (await this.post('/api/delete_audio')).json(); this.toast('Deleted ' + r.removed + ' audio files'); }
       catch (e) { this.toast('Delete failed', 'err'); }
     },
     async importJsonl() {

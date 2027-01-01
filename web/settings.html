@@ -174,6 +174,7 @@
       <div class="stat"><b :style="stateColor(st.sys_state)" x-text="stateText(st.sys_state)"></b><span>system capture</span></div>
       <div class="stat"><b x-text="bytes(st.text_bytes)"></b><span>text stored</span></div>
       <div class="stat"><b x-text="bytes(st.audio_bytes) + (st.audio_on ? '' : ' (audio off)')"></b><span>audio stored</span></div>
+      <div class="stat"><b x-text="st.backlog_s > 0 ? st.backlog_s + 's' : '0s'" :style="st.backlog_s > 60 ? 'color:var(--sys)' : ''"></b><span>decode backlog</span></div>
     </div>
     <pre class="logtail" x-text="logtail">Loading log…</pre>
   </section>
