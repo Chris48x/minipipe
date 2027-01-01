@@ -1,3 +1,7 @@
+some bugs are known and being worked on. 
+nothing major, device names missing, and system audio not showing by default. 
+
+
 # minipipe
 
 **Everything you say and hear, transcribed on your own machine. One 44 MB .exe. No cloud, no account, no subscription.**
