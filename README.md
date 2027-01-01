@@ -1,5 +1,4 @@
-some bugs are known and being worked on. 
-nothing major, device names missing, and system audio not showing by default. 
+bugs expected, just report em
 
 
 # minipipe
