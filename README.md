@@ -113,10 +113,11 @@ pumping and the unzipping.
   [**flate2**](https://github.com/rust-lang/flate2-rs) — HTTPS and gunzip, pinned and
   advisory-checked.
 
-### Made by Magnitude, on a local Qwen 35B
+
+
 
 minipipe was designed, written, debugged and shipped by **Magnitude** — an assistant that runs
-entirely on the user's own machine, with no server in the middle — driven by **Qwen 35B running
+entirely my rtx 3080, with no server in the middle — driven by **Qwen 35B running
 locally** on a 3080. No API, no cloud model, no tokens leaving the building.
 
 Which is a little on the nose for an app whose whole pitch is that your audio never leaves your
