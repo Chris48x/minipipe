@@ -145,7 +145,7 @@ fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui:
         let text = if pcm.is_empty() {
             "(no audio captured — check the device and the level meter)".to_string()
         } else {
-            match tinyasr::Transcription::new(&ctx.models.get(), &conf.lang, conf.beam.max(1) as usize) {
+            match tinyasr::Transcription::new(&ctx.models.get(), &conf.lang, conf.eff_beam() as usize) {
                 Ok(mut tr) => {
                     tr.push(&pcm);
                     tr.finish();

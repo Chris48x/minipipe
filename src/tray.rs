@@ -33,6 +33,7 @@ mod imp {
     const IDM_DATA: u32 = 104;
     const IDM_AUTOSTART: u32 = 105;
     const IDM_QUIT: u32 = 106;
+    const IDM_BG: u32 = 107;
 
     /// 32x32 BGRA, bottom-up: dark rounded tile, four accent bars, mic dot.
     fn icon_bits() -> (Vec<u8>, Vec<u8>) {
@@ -100,6 +101,7 @@ mod imp {
         vec![
             (IDM_OPEN, "Open minipipe".into(), false),
             (IDM_PAUSE, if paused { "Resume logging".into() } else { "Pause logging".into() }, paused),
+            (IDM_BG, "Background mode".into(), s.bg),
             (IDM_SETTINGS, "Settings…".into(), false),
             (IDM_DATA, "Open data folder".into(), false),
             (IDM_AUTOSTART, "Start with Windows".into(), s.autostart),
@@ -124,9 +126,10 @@ mod imp {
                         let menu = unsafe { CreatePopupMenu() }.unwrap_or_default();
                         for (i, (id, text, checked)) in items.iter().enumerate() {
                             let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-                            let mut flags = MENU_ITEM_FLAGS(0);
-                            if *id == IDM_PAUSE { flags = flags | MF_STRING | MF_CHECKED; } else { flags = flags | MF_STRING; }
-                            if *id == IDM_QUIT { flags = flags | MF_STRING; }
+                            // MF_CHECKED was previously applied to IDM_PAUSE unconditionally, so
+                            // "Pause logging" always looked ticked and "Start with Windows" never
+                            // did. Honour the per-item flag the menu is built with instead.
+                            let mut flags = MENU_ITEM_FLAGS(MF_STRING.0 | if *checked { MF_CHECKED.0 } else { 0 });
                             let _ = i;
                             unsafe { AppendMenuW(menu, flags, *id as usize, PCWSTR(wide.as_ptr())) };
                         }
@@ -166,6 +169,12 @@ mod imp {
                 let p = !ctrl.paused.load(Ordering::Relaxed);
                 ctrl.paused.store(p, Ordering::Relaxed);
                 crate::logln!("tray: logging {}", if p { "paused" } else { "resumed" });
+            }
+            IDM_BG => {
+                let mut s = ctrl.settings.get();
+                s.bg = !s.bg;
+                crate::logln!("tray: background mode {}", if s.bg { "on" } else { "off" });
+                ctrl.settings.replace(s);
             }
             IDM_AUTOSTART => {
                 let mut s = ctrl.settings.get();

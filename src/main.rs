@@ -112,7 +112,7 @@ impl Seg {
                     } else if std::env::var("MINIPIPE_DEBUG").is_ok() {
                         logln!("[{}] dropped {}s buffer / {:.2}s speech", self.src, pcm.len() as f32 / 16000.0, self.speech);
                     }
-                } else if conf.live && !self.part_busy.load(Ordering::Relaxed)
+                } else if conf.eff_live() && !self.part_busy.load(Ordering::Relaxed)
                     && !WORKER_BUSY.load(Ordering::Relaxed)
                     && self.buf.len() - self.last_part >= 32000 {
                     // live partial: re-decode what's recorded so far every ~2 s. Only the newest
@@ -473,7 +473,7 @@ fn worker(models: Arc<models::Slot>, store: Arc<store::Store>, set: Arc<settings
         }
         let text = {
             WORKER_BUSY.store(true, Ordering::Relaxed);
-            let r = match tinyasr::Transcription::new(&models.get(), &conf.lang, conf.beam.max(1) as usize) {
+            let r = match tinyasr::Transcription::new(&models.get(), &conf.lang, conf.eff_beam() as usize) {
                 Ok(mut tr) => {
                     tr.push(&seg.pcm);
                     tr.finish();
@@ -655,6 +655,25 @@ mod tests {
             &normalise("In Beijing a Chinese programmer is hunched over his Windows laptop and he is furious")));
         assert!(!similar(&normalise("hello there"), &normalise("good morning")));
     }
+    /// Settings json is written by hand (no serde), so a misplaced placeholder or a key missing
+    /// from merge() silently drops a setting. This pins the round trip and the bg-mode overrides.
+    #[test]
+    fn settings_roundtrip() {
+        let s = settings::Settings { bg: true, ..Default::default() };
+        let back = settings::Settings::load_from_str(&s.json());
+        assert!(back.bg, "bg did not survive the round trip");
+        // background mode forces greedy decoding and no partials, but does not overwrite the
+        // user's own choices — turning it back off must restore them.
+        assert_eq!(back.eff_beam(), 1);
+        assert!(!back.eff_live());
+        let off = settings::Settings { bg: false, beam: 8, live: true, ..Default::default() };
+        assert_eq!(off.eff_beam(), 8);
+        assert!(off.eff_live());
+        let s2 = settings::Settings { bg: true, beam: 8, live: true, ..Default::default() };
+        assert_eq!(s2.eff_beam(), 1, "bg must win over beam 8");
+        assert!(!s2.eff_live(), "bg must win over live");
+    }
+
     #[test]
     fn jsonl_roundtrip() {
         let e = store::Entry { t: 1798730174, src: "mic".into(), dur: 2.6, text: "quote \"here\"\nnewline".into(), file: String::new() };
