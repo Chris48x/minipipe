@@ -121,9 +121,23 @@ impl Store {
                 }
             }
         }
-        {
+        // Clearing the in-memory entries is not enough: the JSONL on disk still carries
+        // "file":"...", so the next launch read it straight back and every entry pointed at a
+        // wav that no longer existed. Rewrite the day files so deletion actually persists.
+        let entries = {
             let mut w = self.entries.write().unwrap();
             for e in w.iter_mut() { e.file.clear(); }
+            w.clone()
+        };
+        let mut by_day: std::collections::BTreeMap<String, Vec<Entry>> = std::collections::BTreeMap::new();
+        for e in &entries { by_day.entry(ymd(e.t)).or_default().push(e.clone()); }
+        for (day, es) in by_day {
+            let mut out = String::new();
+            for e in &es {
+                out.push_str(&format!("{{\"t\":{},\"src\":{},\"dur\":{:.2},\"text\":{}}}\n",
+                    e.t, json_str(&e.src), e.dur, json_str(&e.text)));
+            }
+            let _ = fs::write(self.dir.join("log").join(format!("{day}.jsonl")), out);
         }
         removed
     }
@@ -171,6 +185,7 @@ impl Store {
     pub fn prune(&self, days: i64) -> usize {
         let cutoff = now() - days * 86400;
         let mut removed = 0;
+        let mut pruned: Vec<(String, String)> = Vec::new();
         if let Ok(rd) = fs::read_dir(self.dir.join("audio")) {
             for day in rd.filter_map(|e| e.ok()) {
                 if !day.file_type().map(|t| t.is_dir()).unwrap_or(false) { continue; }
@@ -179,12 +194,49 @@ impl Store {
                         let meta = match f.metadata() { Ok(m) => m, Err(_) => continue };
                         let mt = meta.modified().ok()
                             .and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
-                        if mt < cutoff { let _ = fs::remove_file(f.path()); removed += 1; }
+                        if mt < cutoff {
+                            // remember which files went, so the JSONL can drop its reference too
+                            if let Some(stem) = f.path().file_stem().map(|s| s.to_string_lossy().to_string()) {
+                                pruned.push((day.path().file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), stem));
+                            }
+                            if fs::remove_file(f.path()).is_ok() { removed += 1; }
+                        }
                     }
                 }
             }
         }
+        if removed > 0 { self.drop_audio_refs(&pruned); }
         removed
+    }
+
+    /// Clear `file` on entries whose wav is gone, and persist that to the JSONL. Without the
+    /// rewrite the reference survives a restart and the UI offers audio that isn't there.
+    fn drop_audio_refs(&self, pruned: &[(String, String)]) {
+        let entries = {
+            let mut w = self.entries.write().unwrap();
+            for e in w.iter_mut() {
+                if e.file.is_empty() { continue; }
+                let gone = pruned.iter().any(|(day, stem)| {
+                    e.file.starts_with(&format!("{day}/")) && e.file.ends_with(&format!("{stem}.wav"))
+                });
+                if gone { e.file.clear(); }
+            }
+            w.clone()
+        };
+        let mut by_day: std::collections::BTreeMap<String, Vec<Entry>> = std::collections::BTreeMap::new();
+        for e in &entries { by_day.entry(ymd(e.t)).or_default().push(e.clone()); }
+        for (day, es) in by_day {
+            let mut out = String::new();
+            for e in &es {
+                if e.file.is_empty() {
+                    out.push_str(&format!("{{\"t\":{},\"src\":{},\"dur\":{:.2},\"text\":{}}}\n", e.t, json_str(&e.src), e.dur, json_str(&e.text)));
+                } else {
+                    out.push_str(&format!("{{\"t\":{},\"src\":{},\"dur\":{:.2},\"text\":{},\"file\":{}}}\n",
+                        e.t, json_str(&e.src), e.dur, json_str(&e.text), json_str(&e.file)));
+                }
+            }
+            let _ = fs::write(self.dir.join("log").join(format!("{day}.jsonl")), out);
+        }
     }
 }
 
@@ -225,68 +277,21 @@ pub fn json_str(s: &str) -> String {
     o
 }
 
-/// Minimal JSON-object parser for our flat log lines (strings, numbers, no nesting).
+/// Parse one JSONL log line. Uses serde_json, which was already a dependency — the previous
+/// hand-rolled parser mis-handled escaped quotes and bare control characters, and this is the
+/// one function that reads user-visible data off disk.
 pub fn parse_entry(line: &str) -> Option<Entry> {
-    let mut t = 0i64;
-    let mut src = String::new();
-    let mut dur = 0f32;
-    let mut text = String::new();
-    let mut file = String::new();
-    let b: Vec<char> = line.chars().collect();
-    let mut i = 0;
-    while i < b.len() {
-        // find key
-        if b[i] == '"' {
-            let mut j = i + 1;
-            let mut key = String::new();
-            while j < b.len() && b[j] != '"' { key.push(b[j]); j += 1 }
-            // skip to colon
-            let mut k = j + 1;
-            while k < b.len() && b[k] != ':' { k += 1 }
-            k += 1;
-            while k < b.len() && b[k] == ' ' { k += 1 }
-            let mut val = String::new();
-            let mut quoted = false;
-            if k < b.len() && b[k] == '"' {
-                quoted = true;
-                k += 1;
-                while k < b.len() && b[k] != '"' {
-                    if b[k] == '\\' && k + 1 < b.len() {
-                        match b[k + 1] {
-                            'n' => val.push('\n'),
-                            't' => val.push('\t'),
-                            'r' => {},
-                            'u' if k + 6 <= b.len() => {
-                                // \uXXXX (json_str emits these for control characters)
-                                let hex: String = b[k + 2..k + 6].iter().collect();
-                                val.push(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32).unwrap_or('\u{fffd}'));
-                                k += 6;
-                                continue;
-                            },
-                            c => val.push(c),
-                        }
-                        k += 2;
-                    } else { val.push(b[k]); k += 1; }
-                }
-            } else {
-                while k < b.len() && b[k] != ',' && b[k] != '}' { val.push(b[k]); k += 1 }
-            }
-            match key.as_str() {
-                "t" => t = val.trim().parse().unwrap_or(0),
-                "src" => src = val,
-                "dur" => dur = val.trim().parse().unwrap_or(0.0),
-                "text" => text = val,
-                "file" => file = val,
-                _ => {}
-            }
-            // quoted value: resume after its closing quote; bare value: resume at the comma/brace
-            i = if quoted { k + 1 } else { k };
-            continue;
-        }
-        i += 1;
-    }
+    let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    let obj = v.as_object()?;
+    let src = obj.get("src")?.as_str()?.to_string();
     if src.is_empty() { return None; }
-    Some(Entry { t, src, dur, text, file })
+    Some(Entry {
+        t: obj.get("t").and_then(|x| x.as_i64()).unwrap_or(0),
+        src,
+        dur: obj.get("dur").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32,
+        text: obj.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        file: obj.get("file").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+    })
 }
 
 /// 16 kHz mono 16-bit PCM wav.
