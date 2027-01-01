@@ -7,7 +7,7 @@ speech with Silero VAD, and transcribes it locally with a quantized Zipformer. I
 log of the day — meetings, calls, videos, that conversation you meant to remember. The audio never
 leaves the machine, because there is nowhere for it to go.
 
-> **minipipe's audio core, in 44 MB.** No Electron, no Postgres, no Docker, no telemetry.
+> **screenpipes's audio core, in 44 MB.** No Electron, no Postgres, no Docker, no telemetry.
 
 ---
 
