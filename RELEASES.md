@@ -18,6 +18,56 @@ system audio.
 
 ---
 
+## v3.1 — untested on Windows
+
+**Status: Built.** `cargo test --release` 8/8, jsdom UI harness 56/56, both Windows exes
+cross-compiled with the shipping flags (GUI subsystem 2, console subsystem 3). Nothing here has been
+run on Windows.
+
+Seven fixes, all reported from outside the codebase and verified against the source before being
+touched.
+
+**The repository did not build from a clean clone.** `Cargo.toml` declared `path = "../tinyasr"` while
+the crate is vendored at `tinyasr/` inside the repo. Anyone cloning got `no matching package named
+tinyasr found` and could not compile. Now `path = "tinyasr"`, verified by building a fresh checkout.
+
+**The local HTTP API accepted mutations over GET, with no origin checking.** `/api/pause`,
+`/api/prune`, `/api/delete_audio` and `/api/test` all changed state on a plain GET, and nothing
+validated `Host` or `Origin` — so any page open in a browser could pause logging, prune recordings or
+delete every wav without a click. Binding to localhost only restricts who can connect, not which
+origin is asking. Added `Host` validation against rebinding (`127.0.0.1`, `localhost`, `[::1]`, any
+port), `Origin` validation against cross-site reads, and POST-only for the four mutations. The UI
+sends POST. Confirmed against a running server: unknown `Host` rejected, foreign `Origin` rejected,
+`GET /api/pause` → `use POST`, `POST` succeeds, normal page loads unaffected.
+
+**`minipipe.log` wrote the full transcript of every utterance.** It duplicated the JSONL and left the
+day's conversation in plaintext next to the audio it belongs to. Now metadata only — duration, decode
+time, word count. `--verbose-log` restores the text.
+
+**The transcription queue was unbounded.** Each segment holds its own PCM, roughly 7.7 MB per 120
+seconds of audio, so a slow disk or a long session grew without limit. Capped at 900 seconds of queued
+audio; the oldest is dropped and logged past that. The backlog is now reported as `backlog_s` in
+`/api/status` and shown on the settings page.
+
+**Model downloads came from a mutable branch with no integrity check.** `raw.githubusercontent.com` at
+`main`, no checksum, and no limit on decompressed size. Pinned to commit `c2e03f26`, capped at 256 MB
+unzipped, and a `.sha256` is written beside each installed model. SHA-256 is implemented in-tree rather
+than pulling a crypto dependency for one function, and is tested against FIPS vectors including the
+56-byte extra-padding-block case.
+
+**Deleted audio reappeared after restart.** `delete_all_audio` cleared the file reference in memory but
+never rewrote the JSONL, so the next launch read the old `"file"` value back and offered audio that no
+longer existed. Both `delete_all_audio` and `prune` now rewrite the affected day files. This one was
+not in the original report — `prune` had the same defect. A test deletes audio, reopens the store from
+disk, and asserts the reference is gone.
+
+**`parse_entry` was a hand-rolled JSON parser** despite `serde_json` already being a dependency.
+Replaced; the previous version mis-handled escaped quotes. Added malformed-input coverage for empty
+lines, truncated objects, non-string fields, and partial entries.
+
+**Unchanged:** the UI has still never been rendered in a real browser. jsdom cannot do canvas, so the
+four scenes are proven not to break the page and nothing more.
+
 ## v3.0 — confirmed on Windows
 
 **Status: Confirmed.** Chris ran it on his own machine for ~7.5 hours across five restarts
