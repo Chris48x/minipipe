@@ -9,6 +9,7 @@
 <script src="/theme.js"></script>
 </head>
 <body x-cloak x-data="logPage()" x-init="init()">
+<canvas id="scene" aria-hidden="true"></canvas>
 
 <header class="appbar">
   <div class="brand">
@@ -29,6 +30,11 @@
     <option :value="0">All time</option>
   </select>
 
+  <select :value="scene" @change="setScene($event.target.value)" title="Background scene" aria-label="Background scene">
+    <template x-for="s in $store.scenes" :key="s.value">
+      <option :value="s.value" x-text="s.label"></option>
+    </template>
+  </select>
   <select :value="theme" @change="setTheme($event.target.value)" title="Theme" aria-label="Theme">
     <template x-for="t in $store.themes" :key="t.value">
       <option :value="t.value" x-text="t.label"></option>
@@ -123,6 +129,7 @@
 
 <script src="/app.js"></script>
 <!-- Alpine last: it dispatches alpine:init, which is what app.js listens for. -->
+<script src="/scenes.js"></script>
 <script src="/alpine.js"></script>
 </body>
 </html>

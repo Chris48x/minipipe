@@ -69,6 +69,19 @@ const shell = {
     document.documentElement.dataset.theme = t;
     try { localStorage.setItem(THEME_KEY, t); } catch (e) {}
   },
+  scene: 'off',
+  initScene() {
+    let s = 'off';
+    try { s = localStorage.getItem('mp-scene') || 'off'; } catch (e) {}
+    this.setScene(s, true);
+  },
+  setScene(s, quiet) {
+    this.scene = s;
+    document.documentElement.dataset.scene = s;
+    try { localStorage.setItem('mp-scene', s); } catch (e) {}
+    if (window.MP_setScene) window.MP_setScene(s);
+  },
+
   toast(msg, kind) {
     this.toastMsg = msg || 'Saved';
     this.toastKind = kind || 'ok';
@@ -94,6 +107,7 @@ document.addEventListener('alpine:init', () => {
   // available to every component via $store.themes, so both pages' pickers
   // render from the same list instead of hardcoding <option>s
   Alpine.store('themes', (window.MP_THEMES || []).map((t) => ({ ...t })));
+  Alpine.store('scenes', (window.MP_SCENES || []).map((s) => ({ ...s })));
 
   /* ============ the log page ============ */
   Alpine.data('logPage', () => ({
@@ -104,6 +118,7 @@ document.addEventListener('alpine:init', () => {
 
     init() {
       this.initShell();
+      this.initScene();
       try { this.hidden = JSON.parse(localStorage.getItem('mp-hidden-src') || '[]'); } catch (e) {}
       addEventListener('keydown', (e) => {
         if (e.key === '/' && document.activeElement !== this.$refs.q) { e.preventDefault(); this.$refs.q.focus(); }
@@ -216,6 +231,7 @@ document.addEventListener('alpine:init', () => {
 
     init() {
       this.initShell();
+      this.initScene();
       this.loadAll();
       this.diags();
       // Meters run at 4Hz — far too chatty for reactivity, and nothing else reads them.

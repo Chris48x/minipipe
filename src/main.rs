@@ -29,6 +29,7 @@ const ALPINE: &str = include_str!("../web/alpine.min.js");
 const APP_CSS: &str = include_str!("../web/app.css");
 const APP_JS: &str = include_str!("../web/app.js");
 const THEME_JS: &str = include_str!("../web/theme.js");
+const SCENES_JS: &str = include_str!("../web/scenes.js");
 
 const PREROLL: usize = 3200;      // 200 ms kept before speech onset
 const MIN_SEG_S: f32 = 1.2;       // minimum segment buffer (s) — blips and half-words never get a decode
@@ -413,7 +414,7 @@ fn main() {
         });
     }
 
-    web::serve(Arc::new(WebCtx { store, set, paused, models, live, data: data.clone(), started: Instant::now() }), UI, SETTINGS_UI, ALPINE, APP_CSS, APP_JS, THEME_JS, listener, count);
+    web::serve(Arc::new(WebCtx { store, set, paused, models, live, data: data.clone(), started: Instant::now() }), UI, SETTINGS_UI, ALPINE, APP_CSS, APP_JS, THEME_JS, SCENES_JS, listener, count);
 }
 
 /// One capture source, watched every second: start/stop on the mic/system toggle,

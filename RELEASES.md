@@ -50,6 +50,13 @@ High contrast. The palette list lives once in `web/theme.js`, which both pages l
 apply the stored theme before first paint; `app.js` and the picker's `<option>`s read from it rather
 than hardcoding copies.
 
+**Background scenes** (`web/scenes.js`, ~8 KB): *Embers*, *Matrix*, *Sunset* and *Aurora*, drawn on a
+fixed `<canvas>` behind the content. Canvas 2D, no dependencies — deliberately not three.js, which is
+~600 KB minified for effects 2D handles in 200 lines. Scenes pause when the tab is hidden, honour
+`prefers-reduced-motion`, cap devicePixelRatio at 2, and degrade to nothing if `getContext` fails.
+The palette follows the active theme via CSS custom properties, and panels get a semi-transparent
+lift per scene so text keeps its contrast. The whole UI, Alpine included, is 110 KB.
+
 The log page now renders entries with `x-for` keyed on `t|src|text.length`, so an 8-second poll
 patches individual cards instead of rebuilding up to 1000 of them and re-binding every copy button.
 Two things that were wrong and are now right: `x-data` sat on `<header>` while the list lived in
@@ -60,10 +67,11 @@ The level meters deliberately stay outside Alpine. They update 4×/s; putting th
 re-render the whole tree that often, so they are written straight to `style.width` on a plain
 `setInterval`.
 
-**Verification of the UI** is jsdom, not a browser: 26 assertions across both pages — card/day-sep/
+**Verification of the UI** is jsdom, not a browser: 43 assertions across both pages — card/day-sep/
 chip/audio rendering, live partials, search highlighting, theme persistence, all eight themes
 applying, settings panels and diagnostics. That catches structural breakage and reactive wiring, but
-not layout, `color-mix()` support, or how any of it actually looks. Treat the visual result as
+not layout, `color-mix()` support, canvas rendering (jsdom has no canvas at all, so the scenes are
+only verified to not break anything), or how any of it actually looks. Treat the visual result as
 unconfirmed until you've seen it.
 
 **Not confirmed:** anything visual in a real browser, the thread cap actually bounding a burst on

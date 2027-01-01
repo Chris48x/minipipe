@@ -169,6 +169,17 @@ button.ghost{background:transparent;border-color:transparent;box-shadow:none;col
 button.ghost:hover{color:var(--fg);background:var(--panel)}
 button.on{border-color:var(--mic);color:var(--mic)}
 
+/* ---------- animated background scene ---------- */
+/* Canvas sits behind everything. Content gets its own stacking layer above it.
+   Hidden entirely when the scene is off, so there's no cost in the default case. */
+#scene{position:fixed;inset:0;z-index:0;display:none;pointer-events:none}
+.appbar,.wrap,.toast,.newpill{position:relative;z-index:1}
+/* scenes are busy by nature; lift the panels slightly so text keeps its contrast */
+[data-scene="matrix"] .card,[data-scene="matrix"] section.panel{background:color-mix(in srgb,var(--bg) 88%,transparent)}
+[data-scene="sunset"] .card,[data-scene="sunset"] section.panel{background:color-mix(in srgb,var(--bg) 82%,transparent)}
+[data-scene="aurora"] .card,[data-scene="aurora"] section.panel{background:color-mix(in srgb,var(--bg) 86%,transparent)}
+[data-scene="embers"] .card,[data-scene="embers"] section.panel{background:color-mix(in srgb,var(--bg) 92%,transparent)}
+
 /* ---------- app bar ---------- */
 .appbar{
   position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:10px;flex-wrap:wrap;

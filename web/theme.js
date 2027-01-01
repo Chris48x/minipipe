@@ -12,6 +12,14 @@ window.MP_THEMES = [
   { value: 'hc',        label: 'High contrast' },
 ];
 
+window.MP_SCENES = [
+  { value: 'off',    label: 'No background' },
+  { value: 'embers', label: 'Embers' },
+  { value: 'matrix', label: 'Matrix' },
+  { value: 'sunset', label: 'Sunset' },
+  { value: 'aurora', label: 'Aurora' },
+];
+
 (function () {
   let t = 'tokyo';
   try { t = localStorage.getItem('mp-theme') || 'tokyo'; } catch (e) {}
