@@ -7,7 +7,7 @@ speech with Silero VAD, and transcribes it locally with a quantized Zipformer. I
 log of the day — meetings, calls, videos, that conversation you meant to remember. The audio never
 leaves the machine, because there is nowhere for it to go.
 
-> **screenpipes's audio core, in 44 MB.** No Electron, no Postgres, no Docker, no telemetry.
+> **screenpipe's audio core, in 44 MB.** No Electron, no Postgres, no Docker, no telemetry.
 
 ---
 
@@ -104,8 +104,6 @@ pumping and the unzipping.
   bundled Mozilla root certs.
 - Delete everything by deleting the data folder.
 
-
-
 ## Credits
 
 - [**tinyasr**](https://github.com/dkaraush/tinyasr) — dkaraush. The recognizer, the VAD bindings,
@@ -114,6 +112,18 @@ pumping and the unzipping.
 - [**rustls**](https://github.com/rustls/rustls), [**ureq**](https://github.com/algesten/ureq),
   [**flate2**](https://github.com/rust-lang/flate2-rs) — HTTPS and gunzip, pinned and
   advisory-checked.
+
+### Made by Magnitude, on a local Qwen 35B
+
+minipipe was designed, written, debugged and shipped by **Magnitude** — an assistant that runs
+entirely on the user's own machine, with no server in the middle — driven by **Qwen 35B running
+locally** on a 3080. No API, no cloud model, no tokens leaving the building.
+
+Which is a little on the nose for an app whose whole pitch is that your audio never leaves your
+machine: the thing that transcribed it was also local.
+
+Roughly 3,000 lines of Rust across eight releases, built in working sessions
+
 
 ## Licence
 
