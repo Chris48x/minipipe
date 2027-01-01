@@ -20,7 +20,8 @@ system audio.
 
 ## v2.9 — background mode, device pickers removed
 
-**Status: Built. Not yet run on Windows.**
+**Status: Ran on Windows (Chris, 2027-01-01). Details of what he observed are not recorded here yet —
+see the note below.**
 
 ### Added
 - **Background mode** (`bg` setting, checkbox in Settings → Transcription, toggle in the tray menu).
@@ -57,6 +58,12 @@ system audio.
 ### Fixed
 - **Tray checkmarks.** `MF_CHECKED` was applied to `IDM_PAUSE` unconditionally, so "Pause logging"
   always appeared ticked and "Start with Windows" never did. Now honours the per-item flag.
+
+### What Chris reported
+He ran it on Windows and asked for it to be released. He did not say which parts he checked, so this
+release is marked "ran", not "confirmed" per-item. Specifically still unknown: whether background mode
+actually cut CPU as measured, whether the tray checkmarks now behave, and whether device names appear
+correctly in the log now that the lookup uses `OpenPropertyStore`. Fill this section in when he says.
 
 ### Tests
 `cargo test --release` — 3 passed. New: `settings_roundtrip`, which pins the hand-rolled settings
