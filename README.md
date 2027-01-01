@@ -1,5 +1,4 @@
-some bugs are known and being worked on. 
-nothing major, device names missing, and system audio not showing by default. 
+bugs expected, just report em
 
 
 # minipipe
@@ -119,13 +118,6 @@ pumping and the unzipping.
 - No telemetry, no crash reporting, no update phone-home. HTTPS to GitHub is verified with
   bundled Mozilla root certs.
 - Delete everything by deleting the data folder.
-
-## How it was built
-
-See [**PROGRESSION.md**](PROGRESSION.md) — the actual history of this thing, including every bug that
-took two or three tries to fix. The short version: the device-name dropdown took *three* attempts
-because three separate bugs were stacked on top of each other, and "nothing seems to be loading"
-turned out to be a silent `acc.clear()` throwing away every byte of system audio.
 
 ## Credits
 
