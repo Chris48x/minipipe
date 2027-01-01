@@ -38,20 +38,35 @@ the thread pool immediately, no restart.
 The accuracy cost of the lower beam is **unmeasured**. Segments transcribe fine at beam 1 in your
 log, but that is not the same as "identical". No number is quoted here on purpose.
 
-**UI moved to Alpine.js 3.17.6**, vendored at `web/alpine.min.js` (sha512 verified against the npm
-registry; 0 OSV advisories for alpinejs itself). Served from `/alpine.js`, baked in with
-`include_bytes!`, so the UI works with no network.
+**UI rebuilt on Alpine.js 3.17.6** (vendored at `web/alpine.min.js`, sha512 verified against the npm
+registry; 0 OSV advisories for alpinejs itself). Both pages now share one `app.css` design system and
+one `app.js` of Alpine components registered on `alpine:init` — `logPage` and `settingsPage` — so
+there is no hand-rolled DOM code left in the pages and the two can't drift apart. Everything is
+served from the binary via `include_bytes!` (`/app.css`, `/app.js`, `/theme.js`, `/alpine.js`), so
+the UI works with no network.
+
+**Eight themes**: Tokyo Night (new default), Rosé Pine, Gruvbox, Ayu Mirage, Light, Nord, Solarized,
+High contrast. The palette list lives once in `web/theme.js`, which both pages load in `<head>` to
+apply the stored theme before first paint; `app.js` and the picker's `<option>`s read from it rather
+than hardcoding copies.
 
 The log page now renders entries with `x-for` keyed on `t|src|text.length`, so an 8-second poll
 patches individual cards instead of rebuilding up to 1000 of them and re-binding every copy button.
-One thing that was wrong and is now right: `x-data` sat on `<header>` while the list lived in
-`<main>`, outside that scope — nothing rendered. It is on `<body>` now.
+Two things that were wrong and are now right: `x-data` sat on `<header>` while the list lived in
+`<main>`, outside that scope, so nothing rendered (it is on `<body>` now); and the theme list was
+copy-pasted across three files, which is how a picker ends up disagreeing with the CSS.
 
 The level meters deliberately stay outside Alpine. They update 4×/s; putting them in would
 re-render the whole tree that often, so they are written straight to `style.width` on a plain
 `setInterval`.
 
-**Not confirmed:** Alpine rendering in a real browser, the thread cap actually bounding a burst on
+**Verification of the UI** is jsdom, not a browser: 26 assertions across both pages — card/day-sep/
+chip/audio rendering, live partials, search highlighting, theme persistence, all eight themes
+applying, settings panels and diagnostics. That catches structural breakage and reactive wiring, but
+not layout, `color-mix()` support, or how any of it actually looks. Treat the visual result as
+unconfirmed until you've seen it.
+
+**Not confirmed:** anything visual in a real browser, the thread cap actually bounding a burst on
 your machine, and French (`fr-de`) decoding, which still loads and activates but has never been
 seen to transcribe.
 

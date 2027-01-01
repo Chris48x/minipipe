@@ -29,17 +29,17 @@ pub struct WebCtx {
     pub started: Instant,
 }
 
-pub fn serve(ctx: Arc<WebCtx>, ui: &'static str, settings_ui: &'static str, alpine: &'static str, listener: std::net::TcpListener, status: Arc<AtomicUsize>) {
+pub fn serve(ctx: Arc<WebCtx>, ui: &'static str, settings_ui: &'static str, alpine: &'static str, css: &'static str, js: &'static str, theme: &'static str, listener: std::net::TcpListener, status: Arc<AtomicUsize>) {
     crate::logln!("web: http://127.0.0.1:{}", listener.local_addr().map(|a| a.port()).unwrap_or(0));
     for s in listener.incoming() {
         let Ok(mut s) = s else { continue };
         let ctx = ctx.clone();
         let status = status.clone();
-        std::thread::spawn(move || { let _ = handle(&mut s, &ctx, ui, settings_ui, alpine, &status); });
+        std::thread::spawn(move || { let _ = handle(&mut s, &ctx, ui, settings_ui, alpine, css, js, theme, &status); });
     }
 }
 
-fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui: &str, alpine: &str, status: &Arc<AtomicUsize>) -> std::io::Result<()> {
+fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui: &str, alpine: &str, css: &str, js: &str, theme: &str, status: &Arc<AtomicUsize>) -> std::io::Result<()> {
     let mut buf = Vec::with_capacity(8192);
     let mut tmp = [0u8; 8192];
     let req = loop {
@@ -65,6 +65,15 @@ fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui:
     if path == "/alpine.js" {
         // vendored Alpine 3.17.6, baked in with include_bytes — no CDN, so the UI works offline
         return resp(s, "text/javascript; charset=utf-8", alpine.as_bytes());
+    }
+    if path == "/app.css" {
+        return resp(s, "text/css; charset=utf-8", css.as_bytes());
+    }
+    if path == "/theme.js" {
+        return resp(s, "text/javascript; charset=utf-8", theme.as_bytes());
+    }
+    if path == "/app.js" {
+        return resp(s, "text/javascript; charset=utf-8", js.as_bytes());
     }
     if path == "/settings" {
         return resp(s, "text/html; charset=utf-8", settings_ui.as_bytes());
