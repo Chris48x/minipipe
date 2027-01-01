@@ -26,6 +26,12 @@ leaves the machine, because there is nowhere for it to go.
 - **Real background app.** Tray icon, pause, autostart, and a settings page at `/settings`. No
   console window, no install wizard.
 
+## Build from source
+
+See [**BUILDING.md**](BUILDING.md). Short version: `cargo build --release`, needs Rust 1.85+.
+
+tinyasr is vendored in `tinyasr/` because the crates.io release predates `Models::load_file`.
+
 ## Install
 
 Download [`minipipe.exe`](https://github.com/Chris48x/minipipe/releases), run it. That's it — no
@@ -77,19 +83,25 @@ audio without falling behind or spiking a core.
 English, Russian and Ukrainian are baked into the exe, so a fresh install works offline immediately.
 Everything else is one click away in **Settings → Transcription**:
 
-```
-fr-de.tzf          32.3 MB    French, German
-ja.tzf             38.8 MB    Japanese
-zh.tzf             37.2 MB    Chinese
-yue.tzf            39.7 MB    Cantonese
-ar.tzf             31.3 MB    Arabic
-en-ru-uk.tzf       33.4 MB    English, Russian, Ukrainian
-...33 more
-```
+| Recognizer | Size | Languages |
+|---|---:|---|
+| `en-ru-uk.tzf` | built in | English, Russian, Ukrainian |
+| `fr-de.tzf` | 32.3 MB | French, German |
+| `ja.tzf` | 38.8 MB | Japanese |
+| `zh.tzf` | 37.2 MB | Chinese (Mandarin) |
+| `yue.tzf` | 39.7 MB | Cantonese |
+| `ar.tzf` | 31.3 MB | Arabic |
+| `ko.tzf` | 37.8 MB | Korean |
+| `hi-mr-ur.tzf` | 31.8 MB | Hindi, Marathi, Urdu |
+| `pl-cs-sk.tzf` | 31.8 MB | Polish, Czech, Slovak |
+| `tr-az.tzf` | 31.3 MB | Turkish, Azerbaijani |
 
-The list is fetched live from GitHub rather than hardcoded, because the file names aren't language
-codes (`bg-sr-hr-bs-sl-mk`, `gu-bn-pa-si-or-as`) and a table here would go stale. Installing one
-switches to it immediately and sets the language to match — no restart.
+**38 recognizers, 73 languages** — [the full list by region](LANGUAGES.md), from Bulgarian and
+Bengali to Tatar, Sinhala and Kyrgyz.
+
+The in-app list is fetched live from GitHub rather than hardcoded, so it always matches what's
+published. Installing a recognizer switches to it immediately and sets the language to match — no
+restart.
 
 Built on [**tinyasr**](https://github.com/dkaraush/tinyasr) by dkaraush: INT4-quantized Zipformer,
 Apache 2.0, no dependencies of its own. minipipe is the host that does the capturing, the VAD
@@ -104,12 +116,12 @@ pumping and the unzipping.
   bundled Mozilla root certs.
 - Delete everything by deleting the data folder.
 
+## How it was built
 
-## Build from source
-
-See [**BUILDING.md**](BUILDING.md). Short version: `cargo build --release`, needs Rust 1.85+.
-
-tinyasr is vendored in `tinyasr/` because the crates.io release predates `Models::load_file`.
+See [**PROGRESSION.md**](PROGRESSION.md) — the actual history of this thing, including every bug that
+took two or three tries to fix. The short version: the device-name dropdown took *three* attempts
+because three separate bugs were stacked on top of each other, and "nothing seems to be loading"
+turned out to be a silent `acc.clear()` throwing away every byte of system audio.
 
 ## Credits
 
@@ -120,18 +132,24 @@ tinyasr is vendored in `tinyasr/` because the crates.io release predates `Models
   [**flate2**](https://github.com/rust-lang/flate2-rs) — HTTPS and gunzip, pinned and
   advisory-checked.
 
-
-
+### Made by Magnitude, on a local Qwen 35B
 
 minipipe was designed, written, debugged and shipped by **Magnitude** — an assistant that runs
-entirely on my rtx 3080, with no server in the middle — driven by **Qwen 35B running
-locally** on my pc. No API, no cloud model, no tokens leaving the building.
+entirely on the user's own machine, with no server in the middle — driven by **Qwen 35B running
+locally** on Chris's hardware. No API, no cloud model, no tokens leaving the building.
 
 Which is a little on the nose for an app whose whole pitch is that your audio never leaves your
 machine: the thing that transcribed it was also local.
 
-Roughly 3,000 lines of Rust across eight releases, built in working sessions
+Roughly 3,000 lines of Rust across eight releases, built in working sessions on Chris's computer —
+reading the WASAPI headers instead of guessing at them, chasing the stacked device-name bugs down to
+the real `VARENUM` values, and wiring up the language installer. Chris tested every build on real
+Windows hardware and reported back honestly when something still didn't work, which is the part that
+actually made it good.
 
+His description of this repo was *"i was honestly just messing around with qwen testing shit. kinda
+cool tho"* — a fair summary of how most good software starts. It got more interesting somewhere
+around the fourth bug.
 
 ## Licence
 
