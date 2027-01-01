@@ -1,3 +1,7 @@
+some bugs are known and being worked on. 
+nothing major, device names missing, and system audio not showing by default. 
+
+
 # minipipe
 
 **Everything you say and hear, transcribed on your own machine. One 44 MB .exe. No cloud, no account, no subscription.**
@@ -136,20 +140,11 @@ turned out to be a silent `acc.clear()` throwing away every byte of system audio
 
 minipipe was designed, written, debugged and shipped by **Magnitude** — an assistant that runs
 entirely on the user's own machine, with no server in the middle — driven by **Qwen 35B running
-locally** on Chris's hardware. No API, no cloud model, no tokens leaving the building.
+locally** on a single 3080 10gb. No API, no cloud model, no tokens leaving the building.
 
-Which is a little on the nose for an app whose whole pitch is that your audio never leaves your
-machine: the thing that transcribed it was also local.
 
-Roughly 3,000 lines of Rust across eight releases, built in working sessions on Chris's computer —
-reading the WASAPI headers instead of guessing at them, chasing the stacked device-name bugs down to
-the real `VARENUM` values, and wiring up the language installer. Chris tested every build on real
-Windows hardware and reported back honestly when something still didn't work, which is the part that
-actually made it good.
+Roughly 3,000 lines of Rust
 
-His description of this repo was *"i was honestly just messing around with qwen testing shit. kinda
-cool tho"* — a fair summary of how most good software starts. It got more interesting somewhere
-around the fourth bug.
 
 ## Licence
 
