@@ -25,10 +25,15 @@ const ASR_MODEL: &[u8] = include_bytes!("../models/en-ru-uk.tzf");
 const VAD_MODEL: &[u8] = include_bytes!("../models/silero_vad.onnx");
 const UI: &str = include_str!("../web/index.html");
 const SETTINGS_UI: &str = include_str!("../web/settings.html");
+const ALPINE: &str = include_str!("../web/alpine.min.js");
+const APP_CSS: &str = include_str!("../web/app.css");
+const APP_JS: &str = include_str!("../web/app.js");
+const THEME_JS: &str = include_str!("../web/theme.js");
+const SCENES_JS: &str = include_str!("../web/scenes.js");
 
 const PREROLL: usize = 3200;      // 200 ms kept before speech onset
 const MIN_SEG_S: f32 = 1.2;       // minimum segment buffer (s) — blips and half-words never get a decode
-const MUSIC_FLAT_GATE: f32 = 0.05; // spectral flatness above this (system audio) = music, not speech
+const MUSIC_FLAT_GATE: f32 = music::MUSIC_MIN; // flatness above this (system audio) = music, not speech
 
 struct Segment { src: String, ts: i64, pcm: Vec<f32> }
 
@@ -246,6 +251,11 @@ pub fn speed_x() -> f32 { f32::from_bits(SPEED_X.load(Ordering::Relaxed)) }
 /// came from — 2.8× and 1.9× realtime on a machine that otherwise does 40–100×.
 static WORKER_BUSY: AtomicBool = AtomicBool::new(false);
 
+/// Cores on this machine, cached so the settings handler can recompute the decode thread count
+/// when background mode is toggled (the pool is built when the model loads).
+static CORES: AtomicU32 = AtomicU32::new(0);
+pub fn cores() -> usize { let c = CORES.load(Ordering::Relaxed); if c == 0 { 4 } else { c as usize } }
+
 fn main() {
     // ureq is built with `rustls-no-provider` so the tree stays on ring instead of aws-lc-rs (which
     // would want cmake/nasm for a static Windows build). That means picking the provider by hand.
@@ -315,9 +325,11 @@ fn main() {
             return;
         }
     };
-    // use the machine, not a hardcoded 4; settings.threads (0 = auto) overrides
-    let threads = if conf.threads > 0 { conf.threads as usize }
-        else { std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) };
+    // use the machine, not a hardcoded 4; settings.threads (0 = auto) overrides. Background mode
+    // caps it instead (see Settings::eff_threads) so a finished segment doesn't wake every core.
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    CORES.store(cores as u32, Ordering::Relaxed);
+    let threads = conf.eff_threads(cores);
     let paused = Arc::new(AtomicBool::new(false));
     let store = Arc::new(store::Store::new(data.join("data")).expect("data dir"));
 
@@ -402,7 +414,7 @@ fn main() {
         });
     }
 
-    web::serve(Arc::new(WebCtx { store, set, paused, models, live, data: data.clone(), started: Instant::now() }), UI, SETTINGS_UI, listener, count);
+    web::serve(Arc::new(WebCtx { store, set, paused, models, live, data: data.clone(), started: Instant::now() }), UI, SETTINGS_UI, ALPINE, APP_CSS, APP_JS, THEME_JS, SCENES_JS, listener, count);
 }
 
 /// One capture source, watched every second: start/stop on the mic/system toggle,
@@ -640,6 +652,31 @@ fn parse_wav(b: &[u8]) -> (Vec<f32>, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_audio_is_not_classified_as_music() {
+        // Chris's v3 log dropped a 24.2s segment with "flatness 1.000". mean_flatness used
+        // to return 1.0 when no frame cleared the energy gate, and 1.0 sits above the music
+        // gate, so effectively-silent audio was silently thrown away as music.
+        let silence = vec![0.0f32; 16000 * 24];
+        assert!(music::mean_flatness(&silence, 0.01) < MUSIC_FLAT_GATE,
+            "silence must stay below the music gate");
+        // and too-short input takes the same path
+        assert!(music::mean_flatness(&[0.0f32; 32], 0.01) < MUSIC_FLAT_GATE);
+    }
+
+    #[test]
+    fn music_gate_direction() {
+        // Speech is harmonic (low flatness), music is broadband (higher). A pure tone must
+        // read as music and white noise must read even higher.
+        let tone: Vec<f32> = (0..16000).map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 16000.0).sin() * 0.5).collect();
+        let noise: Vec<f32> = (0..16000).map(|i| ((i * 1103515245 + 12345) % 1000) as f32 / 1000.0 - 0.5).collect();
+        let f_tone = music::mean_flatness(&tone, 0.01);
+        let f_noise = music::mean_flatness(&noise, 0.01);
+        assert!(f_tone < MUSIC_FLAT_GATE, "a pure 440Hz tone is about as tonal as it gets, {}", f_tone);
+        assert!(f_noise > f_tone, "white noise should be flatter than a tone: {} vs {}", f_noise, f_tone);
+    }
+
     #[test]
     fn echo_detection() {
         // the Windows log's actual mic/system pairs
@@ -672,6 +709,14 @@ mod tests {
         let s2 = settings::Settings { bg: true, beam: 8, live: true, ..Default::default() };
         assert_eq!(s2.eff_beam(), 1, "bg must win over beam 8");
         assert!(!s2.eff_live(), "bg must win over live");
+        // background mode must not use every core: that is what caused the 20–40% CPU spikes.
+        let cores = 16;
+        assert_eq!(settings::Settings { bg: true, ..Default::default() }.eff_threads(cores), 2);
+        assert_eq!(settings::Settings { bg: false, threads: 0, ..Default::default() }.eff_threads(cores), cores,
+            "threads 0 still means all cores when bg is off");
+        assert_eq!(settings::Settings { bg: false, threads: 8, ..Default::default() }.eff_threads(cores), 8);
+        assert_eq!(settings::Settings { bg: true, bg_threads: 64, ..Default::default() }.eff_threads(4), 4,
+            "never ask for more threads than the machine has");
     }
 
     #[test]

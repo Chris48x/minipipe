@@ -2,3 +2,4 @@
 /dist
 *.exe
 minipipe-data/
+node_modules/

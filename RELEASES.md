@@ -18,6 +18,133 @@ system audio.
 
 ---
 
+## v3.0 — confirmed on Windows
+
+**Status: Confirmed.** Chris ran it on his own machine for ~7.5 hours across five restarts
+(13:31–21:00) and reported it working flawlessly. 396 segments logged, 45 minutes of audio decoded,
+no errors, no crashes, no stalls in the log.
+
+**What the log actually proves**, from `minipipe.log`:
+
+- **Background mode works, both ways.** Toggling it logs `decoder threads now 2 (background mode on)`
+  and `now 16 (background mode off)` **without a restart**, which was the point of the v2.10 change.
+  It's also honoured at startup: across five launches the thread count matched the saved `bg` flag
+  every single time (bg on → 2, off → 16).
+- **Device names resolve.** `capture[mic]: Microphone (Maono AU-PM401)` and
+  `capture[system]: Speakers (Realtek(R) Audio)` — the v2.8 friendly-name fix holds.
+- **Decode speed** measured from Chris's own log: 175 system segments, 41.4 min of audio in 60.1s of
+  decode (**41.3× realtime**); 61 mic segments, 3.7 min in 7.4s (**29.6×**). That's with beam 8 and
+  live partials on, so background mode's 2-thread cap is not costing much.
+- Music skip fired 9 times, echo dedupe twice (`dropped as echo of [mic] at +-32s`), VAD correctly
+  rejected 149 short non-speech segments.
+
+**Bug fixed while reading that log.** A 24.2s segment was logged as
+`skipped as music (flatness 1.000)`. `mean_flatness` returned `1.0` when no frame cleared the energy
+gate — i.e. effectively silence — and 1.0 sits above the music gate, so quiet audio was silently
+discarded as music. It now returns `0.0`. Two tests added: silent audio must stay below the gate, and
+a pure 440 Hz tone must read as more tonal than white noise.
+
+Also corrected a comment that had the flatness direction backwards. `music.rs` claimed music is *low*
+flatness and speech high; the code and Chris's log both show the opposite — speech is harmonic and
+scores ~0.001–0.02, music with percussion and broadband mixing scores ~0.05–0.2. The dead `MUSIC_MAX`
+constant that disagreed with the actual gate is now `MUSIC_MIN` and is what the caller uses.
+
+**Version string.** `Cargo.toml` was still `0.1.0`, so the banner read "minipipe 0.1.0" through the
+whole v2.x line. Now `3.0.0`.
+
+**Still unconfirmed:** the UI has never been seen in a real browser. Chris's screenshot showed the
+day-grouping bug and the fixed 920px measure, and both are fixed, but the glass panels, the eight
+themes and the four canvas scenes are verified only by jsdom — which cannot render. Treat the visual
+result as Chris's next screenshot, not as confirmed.
+
+## v2.10 — untested
+
+**Status: Built.** `cargo test --release` 3/3, Windows GUI + console exes cross-compiled with the
+shipping flags. Never run on Windows. Both pages have been driven headlessly in jsdom, which is not
+a browser and catches far less than a real one would.
+
+**Background mode.** Settings gained `bg` and `bg_threads` (default 2). When on, the effective
+beam/live/thread values are derived by `eff_beam()`/`eff_live()`/`eff_threads()` instead of the
+configured ones. Your own `beam`, `live` and `threads` are left untouched in settings.json, so
+turning the toggle off restores exactly what you had.
+
+This fixes the CPU spike. `threads: 0` means "use every core" — your machine reported 16 — and
+`Models::set_threads` builds one global pool, so a batch of finished segments would burst across all
+16 at once. Background mode caps that at 2. Decoding is cheap (3.6% of a single core across 192
+minutes of audio), so the cap costs essentially nothing in latency. Toggling the setting re-applies
+the thread pool immediately, no restart.
+
+The accuracy cost of the lower beam is **unmeasured**. Segments transcribe fine at beam 1 in your
+log, but that is not the same as "identical". No number is quoted here on purpose.
+
+**UI rebuilt on Alpine.js 3.17.6** (vendored at `web/alpine.min.js`, sha512 verified against the npm
+registry; 0 OSV advisories for alpinejs itself). Both pages now share one `app.css` design system and
+one `app.js` of Alpine components registered on `alpine:init` — `logPage` and `settingsPage` — so
+there is no hand-rolled DOM code left in the pages and the two can't drift apart. Everything is
+served from the binary via `include_bytes!` (`/app.css`, `/app.js`, `/theme.js`, `/alpine.js`), so
+the UI works with no network.
+
+**Eight themes**: Tokyo Night (new default), Rosé Pine, Gruvbox, Ayu Mirage, Light, Nord, Solarized,
+High contrast. They are not just recolours — each gets its own character: High contrast drops the
+blur and shadows for hard edges and thicker source rails, Nord and Solarized tighten the corners,
+Light leans on shadow instead of border, Rosé Pine is rounder and airier. The palette list lives once in `web/theme.js`, which both pages load in `<head>` to
+apply the stored theme before first paint; `app.js` and the picker's `<option>`s read from it rather
+than hardcoding copies.
+
+**Background scenes** (`web/scenes.js`, ~8 KB): *Embers*, *Matrix*, *Sunset* and *Aurora*, drawn on a
+fixed `<canvas>` behind the content. Canvas 2D, no dependencies — deliberately not three.js, which is
+~600 KB minified for effects 2D handles in 200 lines. Scenes pause when the tab is hidden, honour
+`prefers-reduced-motion`, cap devicePixelRatio at 2, and degrade to nothing if `getContext` fails.
+The palette follows the active theme via CSS custom properties, and panels get a semi-transparent
+lift per scene so text keeps its contrast. The whole UI, Alpine included, is 110 KB.
+
+The log page now renders entries with `x-for` keyed on `t|src|text.length`, so an 8-second poll
+patches individual cards instead of rebuilding up to 1000 of them and re-binding every copy button.
+Two things that were wrong and are now right: `x-data` sat on `<header>` while the list lived in
+`<main>`, outside that scope, so nothing rendered (it is on `<body>` now); and the theme list was
+copy-pasted across three files, which is how a picker ends up disagreeing with the CSS.
+
+The level meters deliberately stay outside Alpine. They update 4×/s; putting them in would
+re-render the whole tree that often, so they are written straight to `style.width` on a plain
+`setInterval`.
+
+**Day grouping bug (found from Chris's screenshot).** The feed rendered every day label first and
+then every card, so TODAY and YESTERDAY appeared stacked with nothing between them and all the
+entries sat below both. Entries are now grouped per day, each label directly above its own cards.
+Live partials are attached to the "Today" group rather than floating above every separator — with a
+narrow range like "Last hour" and nothing finished yet, they used to strand themselves in between.
+Two further bugs surfaced while fixing it: the group `:key` still pointed at the old `g.day`
+property, so every group keyed as `undefined` and Alpine dropped all but one; and the sticky flag
+tested `!g.live`, which is always false for an array.
+
+**Layout.** The page was a fixed 920px measure — on a 1920px screen that left roughly a third of the
+window empty. It's now `clamp(920px, 86vw, 1680px)` with fluid padding.
+
+**Scenes.** The sunset's sun was a huge grey disc that read as a stain behind the text; it's smaller,
+lower, with a proper gradient falloff and a reflection column. Panels no longer use flat translucency
+(which just let the artwork smear through the words) — they're near-opaque glass with a blur, and the
+canvas behind is dimmed. Cards are also tighter: less padding, smaller tag pills.
+
+**Polish pass.** System audio was gold in all eight themes; it's now each palette's own orange or
+coral (Tokyo `#ff9e6b`, Gruvbox `#fe8019`, Solarized `#cb4b16`, Nord `#d08770`, …), and the search
+highlight derives from `--acc` via `color-mix()` instead of being a stray gold everywhere. Motion is
+real now: staggered card entrance (capped at twelve so a 1000-card list doesn't take a second to
+settle), lift-on-hover, springy chip press, animated toast, and `prefers-reduced-motion` respected
+throughout. The 19 one-off inline `style=` attributes are gone, replaced by layout utilities.
+
+**Verification of the UI** is jsdom, not a browser: 56 assertions across both pages — card/day-sep/
+chip/audio rendering, live partials, search highlighting, theme persistence, all eight themes
+applying, settings panels and diagnostics. That catches structural breakage and reactive wiring, but
+not layout, `color-mix()` support, canvas rendering (jsdom has no canvas at all, so the scenes are
+only verified to not break anything), or how any of it actually looks. Treat the visual result as
+unconfirmed until you've seen it.
+
+**Not confirmed:** anything visual in a real browser, the thread cap actually bounding a burst on
+your machine, and French (`fr-de`) decoding, which still loads and activates but has never been
+seen to transcribe.
+
+---
+
 ## v2.9 — background mode, device pickers removed
 
 **Status: Ran on Windows (Chris, 2027-01-01). Details of what he observed are not recorded here yet —

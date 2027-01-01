@@ -1,379 +1,195 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="tokyo">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>minipipe — settings</title>
-<style>
-:root{
-  color-scheme:dark;
-  --bg:#0d1117;--hdr:#0d1117e6;--panel:#161b22;--card:#1a212c;--inset:#0d1117;
-  --line:#2a3340;--line-soft:#212934;--fg:#e6edf3;--dim:#8b949e;--faint:#6e7681;
-  --acc:#58a6ff;--mic:#3fb950;--sys:#d29922;--bad:#f85149;
-  --shadow:0 1px 2px #00000040;
-}
-[data-theme="light"]{
-  color-scheme:light;
-  --bg:#f6f8fa;--hdr:#f6f8faf2;--panel:#ffffff;--card:#ffffff;--inset:#eef1f4;
-  --line:#d1d9e0;--line-soft:#e3e8ee;--fg:#1f2328;--dim:#59636e;--faint:#818b98;
-  --acc:#0969da;--mic:#1a7f37;--sys:#9a6700;--bad:#cf222e;
-  --shadow:0 1px 2px #1f232814;
-}
-[data-theme="nord"]{
-  color-scheme:dark;
-  --bg:#2e3440;--hdr:#2e3440f2;--panel:#353c4a;--card:#3b4252;--inset:#272d3a;
-  --line:#434c5e;--line-soft:#3a4252;--fg:#eceff4;--dim:#a2adbe;--faint:#7b88a0;
-  --acc:#88c0d0;--mic:#a3be8c;--sys:#ebcb8b;--bad:#bf616a;
-  --shadow:0 1px 2px #00000030;
-}
-[data-theme="solarized"]{
-  color-scheme:dark;
-  --bg:#002b36;--hdr:#002b36f2;--panel:#073642;--card:#0a3d4a;--inset:#00212b;
-  --line:#15505e;--line-soft:#0d4250;--fg:#eee8d5;--dim:#93a1a1;--faint:#6b7f80;
-  --acc:#268bd2;--mic:#859900;--sys:#b58900;--bad:#dc322f;
-  --shadow:0 1px 2px #00141a55;
-}
-[data-theme="hc"]{
-  color-scheme:dark;
-  --bg:#000000;--hdr:#000000fa;--panel:#0a0a0a;--card:#111111;--inset:#000000;
-  --line:#9198a1;--line-soft:#3a3f45;--fg:#ffffff;--dim:#c9d1d9;--faint:#9aa4af;
-  --acc:#79c0ff;--mic:#56d364;--sys:#f2cc60;--bad:#ff7b72;
-  --shadow:0 0 0 1px #00000060;
-}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
-::selection{background:var(--acc);color:var(--bg)}
-*{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-::-webkit-scrollbar{width:10px}
-::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px;border:2px solid var(--bg)}
-button,select,input{font:inherit;color:var(--fg)}
-button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
-select{appearance:none;-webkit-appearance:none;background:var(--panel) url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="6" viewBox="0 0 10 6"><path d="M1 1l4 4 4-4" fill="none" stroke="%238b949e" stroke-width="1.5" stroke-linecap="round"/></svg>') no-repeat right 10px center;
-  border:1px solid var(--line);border-radius:8px;padding:6px 28px 6px 10px;cursor:pointer}
-select:hover{border-color:var(--faint)}
-input,textarea{background:var(--inset);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
-input:focus,textarea:focus,select:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px #58a6ff22}
-input[type=range]{padding:0;accent-color:var(--acc)}
-input[type=checkbox]{accent-color:var(--acc);width:15px;height:15px}
-button{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer;box-shadow:var(--shadow)}
-button:hover{border-color:var(--faint)}
-button:active{transform:translateY(1px)}
-
-header{position:sticky;top:0;background:var(--hdr);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
-  border-bottom:1px solid var(--line-soft);padding:10px 18px;display:flex;gap:10px;align-items:center;z-index:5}
-h1{font-size:15px;margin:0;font-weight:700;letter-spacing:.2px}
-h1 span{color:var(--acc)}
-a.back{margin-left:auto;color:var(--dim);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:6px 11px;background:var(--panel);box-shadow:var(--shadow)}
-a.back:hover{border-color:var(--faint);color:var(--fg)}
-main{max-width:880px;margin:0 auto;padding:16px 18px 80px}
-section{background:var(--panel);border:1px solid var(--line-soft);border-radius:12px;padding:16px 18px;margin-bottom:14px;box-shadow:var(--shadow)}
-h2{font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--dim);margin:0 0 14px;font-weight:650}
-.row{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
-.row:last-of-type{margin-bottom:0}
-label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim);min-width:170px}
-label.inline{flex-direction:row;align-items:center;gap:8px;color:var(--fg);font-size:13px;min-width:0}
-.meter{flex:1;min-width:140px;height:10px;background:var(--inset);border:1px solid var(--line-soft);border-radius:5px;overflow:hidden}
-.meter i{display:block;height:100%;width:0;background:var(--mic);transition:width .2s}
-.hint{color:var(--dim);font-size:12.5px;margin-top:8px}
-.diag{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}
-.diag div{background:var(--inset);border:1px solid var(--line-soft);border-radius:8px;padding:8px 10px}
-.diag b{display:block;font-size:16px;font-weight:650;font-variant-numeric:tabular-nums}
-.diag span{font-size:11px;color:var(--dim)}
-pre#logtail{background:var(--inset);border:1px solid var(--line-soft);border-radius:8px;padding:10px;font:11.5px/1.5 ui-monospace,Consolas,monospace;max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:0}
-#toast{position:fixed;bottom:18px;right:18px;background:var(--panel);border:1px solid var(--mic);color:var(--mic);border-radius:8px;padding:8px 14px;opacity:0;transition:opacity .3s;pointer-events:none;box-shadow:var(--shadow)}
-#toast.show{opacity:1}
-textarea{width:100%;font:12px ui-monospace,Consolas,monospace;height:70px}
-</style>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
 </head>
-<body>
-<header>
-  <h1>mini<span>pipe</span> · settings</h1>
-  <select id="theme" title="Theme">
-    <option value="dark">Dark</option>
-    <option value="light">Light</option>
-    <option value="nord">Nord</option>
-    <option value="solarized">Solarized</option>
-    <option value="hc">High contrast</option>
+<body x-cloak x-data="settingsPage()" x-init="init()">
+<canvas id="scene" aria-hidden="true"></canvas>
+
+<header class="appbar">
+  <div class="brand"><span class="bars"><i></i><i></i><i></i><i></i></span>mini<em>pipe</em> · settings</div>
+  <select :value="scene" @change="setScene($event.target.value)" title="Background scene" aria-label="Background scene">
+    <template x-for="s in $store.scenes" :key="s.value">
+      <option :value="s.value" x-text="s.label"></option>
+    </template>
   </select>
-  <a class="back" href="/">← back to the log</a>
+  <select :value="theme" @change="setTheme($event.target.value)" title="Theme" aria-label="Theme" class="push">
+    <template x-for="t in $store.themes" :key="t.value">
+      <option :value="t.value" x-text="t.label"></option>
+    </template>
+  </select>
+  <a class="plain" href="/"><button type="button">← Back to the log</button></a>
 </header>
-<main>
 
-<section>
-  <h2>Sources</h2>
-  <div class="row">
-    <label class="inline"><input type="checkbox" id="mic"> Mic</label>
-    <div class="meter"><i id="m_mic"></i></div>
-    <button id="test_mic">Test (3 s)</button>
-  </div>
-  <div class="row">
-    <label class="inline"><input type="checkbox" id="system"> System audio</label>
-    <div class="meter"><i id="m_system"></i></div>
-    <button id="test_system">Test (3 s)</button>
-  </div>
-  <div class="row">
-    <span class="hint" id="testout" style="flex:1"></span>
-  </div>
-  <div class="hint">Both sources use your Windows default device — switch defaults in the sound
-  panel and minipipe follows. System audio is the mix coming out of your speakers (WASAPI loopback),
-  logged as one source. A bar that never moves means the device itself is silent or muted — not
-  minipipe. Test captures 3 s and transcribes them on the spot.</div>
-</section>
+<main class="wrap top">
 
-<section>
-  <h2>Transcription</h2>
-  <div class="row">
-    <label class="inline"><input type="checkbox" id="bg"> Background mode</label>
-    <span class="hint">Log quietly for long runs: no live partials, greedy decoding. Roughly
-    12× less decode CPU than live + beam 8 on the same audio. Text still lands in the log, just
-    a few seconds after you stop talking instead of as you speak.</span>
-  </div>
-  <div class="row">
-    <label>Language
-      <select id="lang"></select>
-    </label>
-    <label>Recognizer
-      <select id="model"></select>
-    </label>
-    <label>Beam width
-      <select id="beam"><option value="1">1 — greedy, fastest</option><option value="4" selected>4 — default</option><option value="8">8 — slower, better</option></select>
-    </label>
-    <label class="inline"><input type="checkbox" id="live"> Live partial transcripts</label>
-    <label class="inline"><input type="checkbox" id="music_skip"> Skip music in system audio</label>
-  </div>
-  <div class="row" id="modelrow">
-    <label class="inline">Other languages
-      <select id="avail" style="min-width:260px"></select>
-    </label>
-    <button id="getmodel" class="btn">Install</button>
-    <span id="modelmsg" class="hint"></span>
-    <p class="hint">Recognizers come from the <a href="https://github.com/dkaraush/tinyasr/tree/main/models" rel="noopener">tinyasr models folder</a> — about 30–40 MB each, downloaded once into your minipipe folder and used offline from then on. The built-in English model keeps working until you install one.</p>
-  </div>
-  <div class="row">
-    <label>Silence ends a segment — <span id="trail_v"></span> ms
-      <input type="range" id="trail" min="200" max="3000" step="100">
-    </label>
-    <label>Longest segment — <span id="max_v"></span> s
-      <input type="range" id="max_s" min="10" max="120" step="5">
-    </label>
-  </div>
-  <div class="hint">Shorter silence = snappier transcripts; longer = fewer mid-sentence cuts.
-  Beam 1 roughly halves decode time for a small accuracy cost. <b>Skip music</b> drops long
-  (≥8 s) tonal segments from system audio before decoding — music scores high on spectral
-  flatness, speech (even quiet mic speech) scores low, so voice is untouched; it's off by
-  default because it's opt-in — music otherwise stays logged under `system`.</div>
-</section>
+  <template x-if="loading">
+    <section class="panel"><p class="hint tight">Loading settings…</p></section>
+  </template>
 
-<section>
-  <h2>Storage</h2>
-  <div class="row">
-    <label class="inline"><input type="checkbox" id="audio"> Store audio too (wav files)</label>
-    <label>Keep audio for (days)
-      <input type="number" id="days" min="1" max="3650" style="width:100px">
-    </label>
-    <button id="prune">Delete old audio now</button>
-    <button id="delall">Delete all audio now</button>
-  </div>
-  <div class="row">
-    <a href="/api/export"><button type="button">Export (download all JSONL)</button></a>
-    <label style="flex:1">Import JSONL <textarea id="importbox" placeholder="paste JSONL lines here…"></textarea></label>
-    <button id="import">Import</button>
-  </div>
-  <div class="hint">Text-only is the default: about 2 MB per day instead of ~2.8 GB of wav. The JSONL files
-  (<code>minipipe-data\data\log\</code>) are the single source of truth and are human-readable.</div>
-</section>
+  <template x-if="!loading">
 
-<section>
-  <h2>System</h2>
-  <div class="row">
-    <label>Port <span class="hint">(restart required)</span>
-      <input type="number" id="port" min="1024" max="65535" style="width:100px">
-    </label>
-    <label>Threads for decoding (0 = auto)
-      <input type="number" id="threads" min="0" max="64" style="width:100px">
-    </label>
-    <label class="inline"><input type="checkbox" id="browser"> Open browser on start</label>
-    <label class="inline"><input type="checkbox" id="autostart"> Start with Windows</label>
-  </div>
-</section>
+  <div>
+  <section class="panel">
+    <h2>Sources</h2>
+    <div class="row">
+      <label class="toggle field"><input type="checkbox" x-model="s.mic" @change="save('mic')"> Microphone</label>
+      <div class="meter"><i data-meter="mic"></i></div>
+      <button @click="test('mic')">Test (3 s)</button>
+    </div>
+    <div class="row">
+      <label class="toggle field"><input type="checkbox" x-model="s.system" @change="save('system')"> System audio</label>
+      <div class="meter"><i data-meter="system"></i></div>
+      <button @click="test('system')">Test (3 s)</button>
+    </div>
+    <div class="row" x-show="testSrc"><span class="hint tight grow" x-text="testSrc + ': ' + testout"></span></div>
+    <p class="hint">Both use your Windows default device — switch defaults in the sound panel and minipipe
+    follows. System audio is the mix coming out of your speakers (WASAPI loopback), logged as one source.
+    A bar that never moves means the device itself is silent or muted, not minipipe. <b>Test</b> captures
+    3 seconds and transcribes them on the spot.</p>
+  </section>
 
-<section>
-  <h2>Diagnostics</h2>
-  <div class="diag">
-    <div><b id="d_version">–</b><span>version</span></div>
-    <div><b id="d_uptime">–</b><span>uptime</span></div>
-    <div><b id="d_entries">–</b><span>entries today</span></div>
-    <div><b id="d_speed">–</b><span>decode speed (× realtime)</span></div>
-    <div><b id="d_mic">–</b><span>mic capture</span></div>
-    <div><b id="d_sys">–</b><span>system capture</span></div>
-    <div><b id="d_text">–</b><span>text stored</span></div>
-    <div><b id="d_audio">–</b><span>audio stored</span></div>
-  </div>
-  <pre id="logtail">loading log…</pre>
-</section>
+  <section class="panel">
+    <h2>Transcription</h2>
 
+    <div class="row">
+      <label class="toggle field"><input type="checkbox" x-model="s.bg" @change="saveBg()"> Background mode</label>
+      <span class="hint tight grow-wide" x-text="bgHint"></span>
+    </div>
+
+    <div class="row">
+      <label class="field">Language
+        <select x-model="s.lang" @change="save('lang')">
+          <template x-for="l in langs" :key="l"><option :value="l" x-text="l"></option></template>
+        </select>
+      </label>
+
+      <label class="field">Recognizer
+        <select :value="s.model" @change="useModel($event.target.value)">
+          <option value="">Built-in (en, ru, uk)</option>
+          <template x-for="n in installed" :key="n"><option :value="n" x-text="n"></option></template>
+        </select>
+      </label>
+
+      <label class="field">Beam width
+        <select x-model="s.beam" :disabled="s.bg" @change="save('beam')">
+          <option :value="1">1 — greedy, fastest</option>
+          <option :value="4">4 — default</option>
+          <option :value="8">8 — slower, better</option>
+        </select>
+      </label>
+
+      <label class="toggle field"><input type="checkbox" x-model="s.live" :disabled="s.bg" @change="save('live')"> Live partial transcripts</label>
+      <label class="toggle field"><input type="checkbox" x-model="s.music_skip" @change="save('music_skip')"> Skip music in system audio</label>
+    </div>
+
+    <div class="row">
+      <label class="field wide">Install another language
+        <select x-model="pick">
+          <template x-if="!avail.length"><option value="">Everything is installed</option></template>
+          <template x-for="a in avail" :key="a.name">
+            <option :value="a.name" x-text="a.name + ' — ' + a.mb.toFixed(1) + ' MB'"></option>
+          </template>
+        </select>
+      </label>
+      <button class="primary" :disabled="!pick || installing" @click="install()"
+              x-text="installing ? 'Installing…' : 'Install'"></button>
+      <span class="hint tight full" x-text="modelmsg"></span>
+    </div>
+
+    <div class="row">
+      <label class="field">Silence ends a segment — <b x-text="s.trail_ms"></b> ms
+        <input type="range" x-model="s.trail_ms" min="200" max="3000" step="100" @change="save('trail_ms')">
+      </label>
+      <label class="field">Longest segment — <b x-text="s.max_s"></b> s
+        <input type="range" x-model="s.max_s" min="10" max="120" step="5" @change="save('max_s')">
+      </label>
+    </div>
+
+    <p class="hint">Shorter silence means snappier transcripts; longer means fewer mid-sentence cuts.
+    Beam 1 roughly halves decode time for a small accuracy cost — how much smaller is <b>unmeasured</b>.
+    <b>Skip music</b> drops long (≥8 s) tonal segments from system audio before decoding: music scores high
+    on spectral flatness, speech scores low, so voice is untouched. Off by default because it's opt-in —
+    music otherwise stays logged under <code>system</code>.</p>
+    <p class="hint">Recognizers come from the <a href="https://github.com/dkaraush/tinyasr/tree/main/models" rel="noopener">tinyasr models folder</a>,
+    about 30–40 MB each, downloaded once into your minipipe folder and used offline from then on. Installing
+    one <b>replaces</b> the active recognizer rather than adding to it; the built-in English model keeps
+    working until you do.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Storage</h2>
+    <div class="row">
+      <label class="toggle field"><input type="checkbox" x-model="s.audio" @change="save('audio')"> Store audio too (wav files)</label>
+      <label class="field">Keep audio for <b>x</b> days
+        <input type="number" x-model="s.days" min="1" max="3650" class="narrow" @change="save('days')">
+      </label>
+      <button @click="prune()">Delete old audio now</button>
+      <button class="danger" @click="delall()">Delete all audio now</button>
+    </div>
+    <div class="row">
+      <a href="/api/export"><button type="button">Export (download all JSONL)</button></a>
+      <label class="field grow">Import JSONL
+        <textarea x-model="importbox" rows="3" placeholder="paste JSONL lines here…"></textarea>
+      </label>
+      <button class="primary" @click="importJsonl()">Import</button>
+    </div>
+    <p class="hint">Text-only is the default: about 2 MB per day instead of ~2.8 GB of wav. The JSONL files
+    in <code>minipipe-data\data\log\</code> are the single source of truth, and they're human-readable.</p>
+  </section>
+
+  <section class="panel">
+    <h2>System</h2>
+    <div class="row">
+      <label class="field">Port <span class="hint tight">(restart required)</span>
+        <input type="number" x-model="s.port" min="1024" max="65535" class="narrow" @change="save('port')">
+      </label>
+      <label class="field">Decoding threads <span class="hint tight">(0 = every core)</span>
+        <input type="number" x-model="s.threads" min="0" max="64" class="narrow" @change="save('threads')">
+      </label>
+      <label class="field">Background mode threads
+        <input type="number" x-model="s.bg_threads" min="1" max="16" class="narrow" @change="saveBg()">
+      </label>
+      <label class="toggle field"><input type="checkbox" x-model="s.browser" @change="save('browser')"> Open browser on start</label>
+      <label class="toggle field"><input type="checkbox" x-model="s.autostart" @change="save('autostart')"> Start with Windows</label>
+    </div>
+    <p class="hint">Background mode caps decoding to its own thread count, so a finished segment doesn't wake
+    every core at once. 2 is usually plenty — decoding is fast enough that it still runs far faster than
+    realtime. This applies immediately, no restart.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Diagnostics</h2>
+    <div class="statgrid">
+      <div class="stat"><b x-text="'v' + st.version"></b><span>version</span></div>
+      <div class="stat"><b x-text="uptime"></b><span>uptime</span></div>
+      <div class="stat"><b x-text="st.entries_today"></b><span>entries today</span></div>
+      <div class="stat"><b x-text="st.speed_x > 0 ? st.speed_x.toFixed(0) + '×' : '–'"></b><span>decode speed (× realtime)</span></div>
+      <div class="stat"><b :style="stateColor(st.mic_state)" x-text="stateText(st.mic_state)"></b><span>mic capture</span></div>
+      <div class="stat"><b :style="stateColor(st.sys_state)" x-text="stateText(st.sys_state)"></b><span>system capture</span></div>
+      <div class="stat"><b x-text="bytes(st.text_bytes)"></b><span>text stored</span></div>
+      <div class="stat"><b x-text="bytes(st.audio_bytes) + (st.audio_on ? '' : ' (audio off)')"></b><span>audio stored</span></div>
+    </div>
+    <pre class="logtail" x-text="logtail">Loading log…</pre>
+  </section>
+  </div>
+
+  </template>
 </main>
-<div id="toast">saved</div>
 
-<script>
-const $=s=>document.querySelector(s);
-// --- theme: applied before first paint to avoid a flash ---
-const THEMES=["dark","light","nord","solarized","hc"];
-{
-  let th="dark";
-  try{ th=localStorage.getItem("mp-theme")||"dark"; }catch(e){}
-  document.documentElement.dataset.theme=THEMES.includes(th)?th:"dark";
-}
-let toastT=null;
-function toast(msg){ const t=$('#toast'); t.textContent=msg||'saved'; t.classList.add('show');
-  clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'),1500); }
-function bytes(n){ if(n<1024) return n+' B'; if(n<1048576) return (n/1024).toFixed(0)+' KB';
-  if(n<1073741824) return (n/1048576).toFixed(1)+' MB'; return (n/1073741824).toFixed(2)+' GB'; }
-async function save(obj){ await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)}); toast(); }
+<div class="toast fade" x-show="toastOn" x-transition:enter="fade fade-start" x-cloak
+     :class="{err:toastKind==='err'}">
+  <span class="tick" x-text="toastKind==='err' ? '✕' : '✓'"></span>
+  <span x-text="toastMsg"></span>
+</div>
 
-$('#theme').value=document.documentElement.dataset.theme;
-$('#theme').onchange=e=>{
-  document.documentElement.dataset.theme=e.target.value;
-  try{ localStorage.setItem("mp-theme",e.target.value); }catch(_){}
-};
-
-// --- load current settings ---
-async function init(){
-  let s;
-  try{ s=await (await fetch('/api/settings')).json(); }catch(e){ return; }
-  $('#mic').checked=s.mic; $('#system').checked=s.system;
-  await modellist(s);
-  $('#beam').value=s.beam; $('#live').checked=s.live; $('#music_skip').checked=!!s.music_skip;
-  $('#bg').checked=!!s.bg;
-  // background mode overrides both; grey them out so it's clear which one is in charge
-  $('#beam').disabled=s.bg; $('#live').disabled=s.bg;
-  $('#trail').value=s.trail_ms; $('#trail_v').textContent=s.trail_ms;
-  $('#max_s').value=s.max_s; $('#max_v').textContent=s.max_s;
-  $('#audio').checked=s.audio; $('#days').value=s.days;
-  $('#port').value=s.port; $('#threads').value=s.threads;
-  $('#browser').checked=s.browser; $('#autostart').checked=s.autostart;
-}
-
-// --- recognizers: installed ones drive the dropdowns, GitHub's list drives the installer ---
-async function modellist(s){
-  let m={active:s.model||'',langs:[],installed:[],available:[]};
-  try{ m=await (await fetch('/api/models')).json(); }catch(_){}
-  // Language options come from the recognizer actually in use, not a hardcoded trio.
-  const langs=(m.langs&&m.langs.length?m.langs:['en']);
-  $('#lang').innerHTML=langs.map(l=>`<option value="${l}">${l}</option>`).join('');
-  $('#lang').value=langs.includes(s.lang)?s.lang:langs[0];
-  const opts=['<option value="">Built-in (en, ru, uk)</option>']
-    .concat(m.installed.map(n=>`<option value="${n}">${n}</option>`));
-  $('#model').innerHTML=opts.join('');
-  $('#model').value=m.active||'';
-  const av=m.available.filter(a=>!a.installed);
-  $('#avail').innerHTML=av.length
-    ? av.map(a=>`<option value="${a.name}">${a.name} — ${a.mb.toFixed(1)} MB</option>`).join('')
-    : '<option value="">everything is installed</option>';
-  $('#getmodel').disabled=!av.length;
-}
-
-$('#getmodel').onclick=async()=>{
-  const name=$('#avail').value;
-  if(!name) return;
-  const msg=$('#modelmsg');
-  msg.textContent='Downloading '+name+'…';
-  try{
-    const r=await (await fetch('/api/models/install?name='+encodeURIComponent(name),{method:'POST'})).json();
-    if(!r.ok){ msg.textContent='Failed: '+(r.error||'unknown'); return; }
-    msg.textContent='Installed '+r.file+' ('+r.langs.join(', ')+')';
-    const s=await (await fetch('/api/settings')).json();
-    await modellist(s);
-  }catch(e){ msg.textContent='Failed: '+e; }
-};
-
-$('#model').onchange=e=>{
-  const v=e.target.value;
-  fetch('/api/models/use?name='+encodeURIComponent(v),{method:'POST'}).then(async()=>{
-    const s=await (await fetch('/api/settings')).json();
-    await modellist(s); toast();
-  });
-};
-
-// --- instant-apply controls ---
-$('#mic').onchange=e=>save({mic:e.target.checked});
-$('#system').onchange=e=>save({system:e.target.checked});
-$('#lang').onchange=e=>save({lang:e.target.value});
-$('#beam').onchange=e=>save({beam:+e.target.value});
-$('#live').onchange=e=>save({live:e.target.checked});
-$('#music_skip').onchange=e=>save({music_skip:e.target.checked});
-$('#bg').onchange=async e=>{
-  await save({bg:e.target.checked});
-  $('#beam').disabled=e.target.checked; $('#live').disabled=e.target.checked;
-};
-$('#trail').oninput=e=>$('#trail_v').textContent=e.target.value;
-$('#trail').onchange=e=>save({trail_ms:+e.target.value});
-$('#max_s').oninput=e=>$('#max_v').textContent=e.target.value;
-$('#max_s').onchange=e=>save({max_s:+e.target.value});
-$('#audio').onchange=e=>save({audio:e.target.checked});
-$('#days').onchange=e=>save({days:+e.target.value});
-$('#port').onchange=e=>save({port:+e.target.value});
-$('#threads').onchange=e=>save({threads:+e.target.value});
-$('#browser').onchange=e=>save({browser:e.target.checked});
-$('#autostart').onchange=e=>save({autostart:e.target.checked});
-// Device pickers are gone: minipipe always uses the Windows default device for each source.
-// Per-device selection never worked usefully — the friendly-name lookup returned empty for every
-// endpoint, so the dropdown listed the same fallback word over and over, and a saved id could
-// silently point at a device that no longer existed. Switching defaults in the sound panel is the
-// one place that is always true, so that is what we follow.
-
-// --- level meters, ~4×/s ---
-async function levels(){
-  try{
-    const l=await (await fetch('/api/levels')).json();
-    $('#m_mic').style.width=Math.min(100,l.mic*300)+'%';
-    $('#m_system').style.width=Math.min(100,l.system*300)+'%';
-  }catch(e){}
-}
-setInterval(levels,250);
-
-// --- test capture ---
-for(const src of ['mic','system']){
-  $('#test_'+src).onclick=async()=>{
-    $('#testout').textContent=src+': capturing 3 s…';
-    try{
-      const r=await (await fetch('/api/test?src='+src)).json();
-      $('#testout').textContent=src+': “'+r.text+'”';
-    }catch(e){ $('#testout').textContent=src+': test failed'; }
-  };
-}
-
-// --- storage actions ---
-$('#prune').onclick=async()=>{ const r=await (await fetch('/api/prune')).json(); toast('removed '+r.removed+' old audio files'); };
-$('#delall').onclick=async()=>{ const r=await (await fetch('/api/delete_audio')).json(); toast('deleted '+r.removed+' audio files'); };
-$('#import').onclick=async()=>{
-  const box=$('#importbox').value.trim(); if(!box) return;
-  const r=await (await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/x-ndjson'},body:box})).json();
-  toast('imported '+r.added+' entries'); $('#importbox').value='';
-};
-
-// --- diagnostics ---
-async function diag(){
-  try{
-    const s=await (await fetch('/api/status')).json();
-    $('#d_version').textContent='v'+s.version;
-    const u=s.uptime_s, d=Math.floor(u/86400), h=Math.floor(u%86400/3600), m=Math.floor(u%3600/60);
-    $('#d_uptime').textContent=(d?d+'d ':'')+(h?h+'h ':'')+m+'m';
-    $('#d_entries').textContent=s.entries_today;
-    $('#d_speed').textContent=s.speed_x>0?s.speed_x.toFixed(0)+'×':'–';
-    const st=['off','starting…','streaming','failed'];
-    $('#d_mic').textContent=st[s.mic_state]||'?'; $('#d_mic').style.color=s.mic_state===3?'var(--bad)':s.mic_state===2?'var(--mic)':'';
-    $('#d_sys').textContent=st[s.sys_state]||'?'; $('#d_sys').style.color=s.sys_state===3?'var(--bad)':s.sys_state===2?'var(--mic)':'';
-    $('#d_text').textContent=bytes(s.text_bytes);
-    $('#d_audio').textContent=bytes(s.audio_bytes)+(s.audio_on?'':' (audio off)');
-    const tail=await (await fetch('/api/logtail')).text();
-    const pre=$('#logtail'); pre.textContent=tail; pre.scrollTop=pre.scrollHeight;
-  }catch(e){}
-}
-setInterval(diag,5000);
-
-init(); diag();
-</script>
+<script src="/app.js"></script>
+<script src="/scenes.js"></script>
+<script src="/alpine.js"></script>
 </body>
 </html>
