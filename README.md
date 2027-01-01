@@ -119,13 +119,6 @@ pumping and the unzipping.
   bundled Mozilla root certs.
 - Delete everything by deleting the data folder.
 
-## How it was built
-
-See [**PROGRESSION.md**](PROGRESSION.md) — the actual history of this thing, including every bug that
-took two or three tries to fix. The short version: the device-name dropdown took *three* attempts
-because three separate bugs were stacked on top of each other, and "nothing seems to be loading"
-turned out to be a silent `acc.clear()` throwing away every byte of system audio.
-
 ## Credits
 
 - [**tinyasr**](https://github.com/dkaraush/tinyasr) — dkaraush. The recognizer, the VAD bindings,
