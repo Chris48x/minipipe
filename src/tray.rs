@@ -20,11 +20,11 @@ mod imp {
     use std::mem;
     use std::sync::atomic::Ordering;
     use std::sync::RwLock;
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM, HINSTANCE};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::CreateBitmap;
     use windows::Win32::UI::Shell::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
-    use windows::core::{PCWSTR, BOOL};
+    use windows::core::PCWSTR;
 
     const WM_TRAY: u32 = 0x8001; // WM_APP+1
     const IDM_OPEN: u32 = 101;

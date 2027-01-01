@@ -20,8 +20,10 @@ pub struct Settings {
     pub beam: u32,       // decoder beam width (1 = greedy/fastest)
     pub live: bool,      // live partial transcripts while a segment is still recording
     pub threads: u32,    // decode threads; 0 = use the machine's core count
+    pub music_skip: bool, // skip long tonal (music) segments in system audio before decoding
     pub mic_dev: String, // device id ("", = default endpoint)
     pub sys_dev: String, // device id ("", = default endpoint)
+    pub model: String,   // recognizer file in <data>/models ("", = the built-in en-ru-uk)
 }
 
 impl Default for Settings {
@@ -29,8 +31,8 @@ impl Default for Settings {
         Settings {
             mic: true, system: true, lang: "en".into(), trail_ms: 800, max_s: 60, days: 30,
             port: 8421, browser: true, autostart: false,
-            audio: false, beam: 4, live: true, threads: 0,
-            mic_dev: String::new(), sys_dev: String::new(),
+            audio: false, beam: 4, live: true, threads: 0, music_skip: false,
+            mic_dev: String::new(), sys_dev: String::new(), model: String::new(),
         }
     }
 }
@@ -54,8 +56,10 @@ impl Settings {
                 "beam" => s.beam = v.parse().unwrap_or(4),
                 "live" => s.live = v == "true",
                 "threads" => s.threads = v.parse().unwrap_or(0),
+                "music_skip" => s.music_skip = v == "true",
                 "mic_dev" => s.mic_dev = v,
                 "sys_dev" => s.sys_dev = v,
+                "model" => s.model = v,
                 _ => {}
             }
         }
@@ -68,10 +72,10 @@ impl Settings {
 
     pub fn json(&self) -> String {
         format!(
-            "{{\"mic\":{},\"system\":{},\"lang\":{},\"trail_ms\":{},\"max_s\":{},\"days\":{},\"port\":{},\"browser\":{},\"autostart\":{},\"audio\":{},\"beam\":{},\"live\":{},\"threads\":{},\"mic_dev\":{},\"sys_dev\":{}}}",
+            "{{\"mic\":{},\"system\":{},\"lang\":{},\"trail_ms\":{},\"max_s\":{},\"days\":{},\"port\":{},\"browser\":{},\"autostart\":{},\"audio\":{},\"beam\":{},\"live\":{},\"threads\":{},\"music_skip\":{},\"mic_dev\":{},\"sys_dev\":{},\"model\":{}}}",
             self.mic, self.system, crate::store::json_str(&self.lang), self.trail_ms, self.max_s, self.days, self.port, self.browser, self.autostart,
-            self.audio, self.beam, self.live, self.threads,
-            crate::store::json_str(&self.mic_dev), crate::store::json_str(&self.sys_dev)
+            self.audio, self.beam, self.live, self.threads, self.music_skip,
+            crate::store::json_str(&self.mic_dev), crate::store::json_str(&self.sys_dev), crate::store::json_str(&self.model)
         )
     }
 
@@ -92,8 +96,10 @@ impl Settings {
                 "beam" => self.beam = v.parse().unwrap_or(self.beam).max(1),
                 "live" => self.live = v == "true",
                 "threads" => self.threads = v.parse().unwrap_or(self.threads),
+                "music_skip" => self.music_skip = v == "true",
                 "mic_dev" => self.mic_dev = v.clone(),
                 "sys_dev" => self.sys_dev = v.clone(),
+                "model" => self.model = v.clone(),
                 _ => {}
             }
         }

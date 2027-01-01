@@ -165,7 +165,9 @@ impl Store {
             .collect()
     }
 
-    /// Delete audio (and drop entries whose audio is gone) older than `days`.
+    /// Delete audio older than `days`. Text entries are never dropped: since v2 the JSONL line is
+    /// the source of truth, and an entry whose wav was deleted used to vanish from the log page on
+    /// the next restart (and "pruned N old files" was logged on every single start).
     pub fn prune(&self, days: i64) -> usize {
         let cutoff = now() - days * 86400;
         let mut removed = 0;
@@ -182,12 +184,7 @@ impl Store {
                 }
             }
         }
-        // drop entries with no audio on disk (text-only entries have no file and stay)
-        let mut w = self.entries.write().unwrap();
-        let before = w.len();
-        w.retain(|e| e.file.is_empty() || self.dir.join("audio").join(&e.file).exists());
-        let gone = before - w.len();
-        removed + gone
+        removed
     }
 }
 

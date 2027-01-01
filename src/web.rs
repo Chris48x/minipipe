@@ -8,14 +8,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Live partial transcripts, one slot per source; the VAD pump updates them while a
-/// segment is still recording, the log page shows them dimmed. `app` holds the partial for
-/// whatever per-app system-audio source is speaking (its name travels in `LiveSlot::src`).
+/// segment is still recording, the log page shows them dimmed.
 #[derive(Default)]
 pub struct Live {
     pub mic: Mutex<LiveSlot>,
     pub system: Mutex<LiveSlot>,
     pub file: Mutex<LiveSlot>,
-    pub app: Mutex<LiveSlot>,
 }
 
 #[derive(Clone, Default)]
@@ -25,8 +23,9 @@ pub struct WebCtx {
     pub store: Arc<Store>,
     pub set: Arc<SettingsStore>,
     pub paused: Arc<AtomicBool>,
-    pub models: Arc<tinyasr::Models>,
+    pub models: Arc<crate::models::Slot>,
     pub live: Arc<Live>,
+    pub data: std::path::PathBuf,
     pub started: Instant,
 }
 
@@ -88,8 +87,6 @@ fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui:
         out.push_str(&live_json(&ctx.live.system));
         out.push_str(",\"file\":");
         out.push_str(&live_json(&ctx.live.file));
-        out.push_str(",\"app\":");
-        out.push_str(&live_json(&ctx.live.app));
         out.push('}');
         return resp(s, "application/json", out.as_bytes());
     }
@@ -134,25 +131,6 @@ fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui:
         out.push_str("]}");
         return resp(s, "application/json", out.as_bytes());
     }
-    if path == "/api/sessions" {
-        // audio sessions for the per-app system-audio picker: one row per distinct program
-        let mut seen: Vec<(String, String, bool)> = Vec::new(); // (exe, display name, active)
-        for (pid, name, exe, active) in crate::capture::list_sessions() {
-            let key = if exe.is_empty() { format!("pid:{pid}") } else { exe.to_lowercase() };
-            if let Some(row) = seen.iter_mut().find(|r| !r.0.is_empty() && r.0.to_lowercase() == key) {
-                row.2 |= active;
-                continue;
-            }
-            seen.push((exe.clone(), name, active));
-        }
-        let mut out = String::from("{\"apps\":[");
-        for (i, (exe, name, active)) in seen.iter().enumerate() {
-            if i > 0 { out.push(','); }
-            out.push_str(&format!("{{\"exe\":{},\"name\":{},\"active\":{}}}", json_str(exe), json_str(name), active));
-        }
-        out.push_str("]}");
-        return resp(s, "application/json", out.as_bytes());
-    }
     if path == "/api/levels" {
         let body = format!("{{\"mic\":{:.4},\"system\":{:.4}}}",
             crate::capture::level_bits("mic"), crate::capture::level_bits("system"));
@@ -167,7 +145,7 @@ fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui:
         let text = if pcm.is_empty() {
             "(no audio captured — check the device and the level meter)".to_string()
         } else {
-            match tinyasr::Transcription::new(&ctx.models, &conf.lang, conf.beam.max(1) as usize) {
+            match tinyasr::Transcription::new(&ctx.models.get(), &conf.lang, conf.beam.max(1) as usize) {
                 Ok(mut tr) => {
                     tr.push(&pcm);
                     tr.finish();
@@ -185,6 +163,73 @@ fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui:
         };
         return resp(s, "application/json", format!("{{\"text\":{}}}", json_str(&text)).as_bytes());
     }
+    if path == "/api/models" {
+        // Recognizers on disk, plus what GitHub has. `available` is empty if the network is down;
+        // anything already installed still works.
+        let mdir = crate::models::dir(&ctx.data);
+        let inst: Vec<String> = crate::models::installed(&mdir).into_iter().map(|i| i.name).collect();
+        let (avail, avail_err) = match crate::models::remote() {
+            Ok(v) => (v, String::new()),
+            Err(e) => (Vec::new(), e),
+        };
+        let items: Vec<String> = avail.iter().map(|r| {
+            let short = r.name.trim_end_matches(".gz");
+            format!("{{\"name\":{},\"mb\":{:.1},\"installed\":{}}}",
+                json_str(short), r.size as f64 / 1e6, inst.contains(&short.to_string()))
+        }).collect();
+        let arr = |v: &[String]| format!("[{}]", v.iter().map(|n| json_str(n)).collect::<Vec<_>>().join(","));
+        let body = format!("{{\"active\":{},\"installed\":{},\"available\":[{}],\"langs\":{},\"error\":{}}}",
+            json_str(&ctx.set.get().model), arr(&inst), items.join(","), arr(&ctx.models.langs()),
+            json_str(&avail_err));
+        return resp(s, "application/json", body.as_bytes());
+    }
+    if path == "/api/models/install" && method == "POST" {
+        // One click: fetch, unzip, load, switch. The lock swap means the worker and the capture
+        // threads pick the new recognizer up on their next segment; nothing restarts.
+        let name = param(&qs, "name").unwrap_or_default().trim().to_string();
+        let mdir = crate::models::dir(&ctx.data);
+        let out = match crate::models::install(&mdir, &name) {
+            Ok(f) => f,
+            Err(e) => return resp(s, "application/json", format!("{{\"ok\":false,\"error\":{}}}", json_str(&e)).as_bytes()),
+        };
+        let m = match crate::models::load(&mdir, &out, crate::VAD_MODEL, crate::ASR_MODEL,
+                                          ctx.set.get().threads.max(1) as usize) {
+            Ok(m) => m,
+            Err(e) => return resp(s, "application/json", format!("{{\"ok\":false,\"error\":{}}}", json_str(&e)).as_bytes()),
+        };
+        let langs = m.langs().iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        ctx.models.swap(m);
+        // Default the language to the first the new recognizer knows, so switching to e.g. fr-de
+        // doesn't leave it asking for "en" and failing.
+        let mut conf = ctx.set.get();
+        if !langs.is_empty() && !langs.contains(&conf.lang) { conf.lang = langs[0].clone() }
+        conf.model = out.clone();
+        ctx.set.replace(conf);
+        crate::logln!("minipipe: installed {out} (languages: {})", langs.join(", "));
+        let body = format!("{{\"ok\":true,\"file\":{},\"langs\":[{}]}}",
+            json_str(&out), langs.iter().map(|l| json_str(l)).collect::<Vec<_>>().join(","));
+        return resp(s, "application/json", body.as_bytes());
+    }
+    if path == "/api/models/use" && method == "POST" {
+        // Switch to an already-installed recognizer without re-downloading it.
+        let name = param(&qs, "name").unwrap_or_default().trim().to_string();
+        let mdir = crate::models::dir(&ctx.data);
+        let m = match crate::models::load(&mdir, &name, crate::VAD_MODEL, crate::ASR_MODEL,
+                                          ctx.set.get().threads.max(1) as usize) {
+            Ok(m) => m,
+            Err(e) => return resp(s, "application/json", format!("{{\"ok\":false,\"error\":{}}}", json_str(&e)).as_bytes()),
+        };
+        let langs = m.langs().iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        ctx.models.swap(m);
+        let mut conf = ctx.set.get();
+        if !langs.is_empty() && !langs.contains(&conf.lang) { conf.lang = langs[0].clone() }
+        conf.model = name.clone();
+        ctx.set.replace(conf);
+        crate::logln!("minipipe: recognizer now {name} ({} languages)", langs.len());
+        let body = format!("{{\"ok\":true,\"file\":{},\"langs\":[{}]}}",
+            json_str(&name), langs.iter().map(|l| json_str(l)).collect::<Vec<_>>().join(","));
+        return resp(s, "application/json", body.as_bytes());
+    }
     if path == "/api/status" {
         let (today, text_bytes, audio_bytes) = ctx.store.usage();
         let st = |src: &str| crate::capture::state(src);
@@ -194,7 +239,7 @@ fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui:
              \"mic_state\":{},\"sys_state\":{}}}",
             status.load(Ordering::Relaxed), today, text_bytes, audio_bytes, ctx.set.get().audio,
             ctx.paused.load(Ordering::Relaxed), ctx.started.elapsed().as_secs(),
-            crate::speed_x(), env!("CARGO_PKG_VERSION"), ctx.set.get().threads,
+            crate::speed_x(), json_str(env!("CARGO_PKG_VERSION")), ctx.set.get().threads,
             st("mic"), st("system"));
         return resp(s, "application/json", body.as_bytes());
     }

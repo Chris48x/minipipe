@@ -46,15 +46,13 @@ pub fn resample(src: &[f32], from: u32, to: u32) -> Vec<f32> {
 }
 
 #[cfg(windows)]
-pub use imp::{start_mic, start_system, list_devices, list_sessions, capture_burst};
+pub use imp::{start_mic, start_system, list_devices, capture_burst};
 #[cfg(not(windows))]
-pub fn start_mic(_quit: std::sync::Arc<std::sync::atomic::AtomicBool>, _dev: String, _tx: Sender<(String, Vec<f32>)>) -> thread::JoinHandle<()> { thread::spawn(|| {}) }
+pub fn start_mic(_quit: std::sync::Arc<std::sync::atomic::AtomicBool>, _dev: String, _tx: Sender<Vec<f32>>) -> thread::JoinHandle<()> { thread::spawn(|| {}) }
 #[cfg(not(windows))]
-pub fn start_system(_quit: std::sync::Arc<std::sync::atomic::AtomicBool>, _dev: String, _tx: Sender<(String, Vec<f32>)>) -> thread::JoinHandle<()> { thread::spawn(|| {}) }
+pub fn start_system(_quit: std::sync::Arc<std::sync::atomic::AtomicBool>, _dev: String, _tx: Sender<Vec<f32>>) -> thread::JoinHandle<()> { thread::spawn(|| {}) }
 #[cfg(not(windows))]
 pub fn list_devices(_dataflow: u32) -> Vec<(String, String)> { Vec::new() }
-#[cfg(not(windows))]
-pub fn list_sessions() -> Vec<(u32, String, String, bool)> { Vec::new() }
 #[cfg(not(windows))]
 pub fn capture_burst(_dataflow: u32, _loopback: bool, _dev: String, _secs: u32) -> Vec<f32> { Vec::new() }
 
@@ -67,11 +65,25 @@ mod imp {
     use std::thread;
     use std::time::{Duration, Instant};
     use windows::Win32::Media::Audio::*;
-    use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+    use windows::Win32::Foundation::PROPERTYKEY;
     use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
     use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoInitializeEx, COINIT_MULTITHREADED};
-    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_ACCESS_RIGHTS};
-    use windows::core::{GUID, Interface};
+    use windows::core::GUID;
+
+    // devpropkey.h: DEFINE_PROPERTYKEY(PKEY_Device_FriendlyName, 0xa45c254e, 0xdf1c, 0x4efd,
+    // 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0, 14) — confirmed against the Microsoft-derived
+    // winapi crate's functiondiscoverykeys_devpkey.rs. windows-rs 0.101 has this exactly right;
+    // the earlier "fix" to …67d14650a0e4 was wrong and made every GetValue fail (VT_EMPTY).
+    const PKEY_FRIENDLY: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+        pid: 14,
+    };
+    // DEVPKEY_NAME {b725f130-47ef-101a-a5f1-02608c9eebac}, 10 — the modern replacement, used as a
+    // fallback when a driver doesn't populate the legacy friendly name.
+    const PKEY_NAME: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0xb725f130_47ef_101a_a5f1_02608c9eebac),
+        pid: 10,
+    };
 
     const CLSID_MMDeviceEnumerator: GUID = GUID::from_u128(0xbcde0395_e52f_467c_8e3d_c4579291692e);
     const BUFFERFLAG_SILENT: u32 = 2;
@@ -80,67 +92,39 @@ mod imp {
         unsafe { CoCreateInstance(&CLSID_MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()
     }
 
-    /// Render audio sessions: (pid, display name, exe name, actively playing?).
-    /// One row per app that has ever played audio in this logon session; `active` is what
-    /// matters for the per-app system-audio picker.
-    pub fn list_sessions() -> Vec<(u32, String, String, bool)> {
-        // web-server threads call this directly; COM must be initialised on the calling thread
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let Some(en) = enumerator() else { return Vec::new() };
-        let Ok(dev) = unsafe { en.GetDefaultAudioEndpoint(EDataFlow(0), ERole(0)) }
-            .or_else(|_| unsafe { en.GetDefaultAudioEndpoint(EDataFlow(0), ERole(1)) }) else { return Vec::new() };
-        let Ok(mgr) = (unsafe { dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) }) else { return Vec::new() };
-        let Ok(enumr) = (unsafe { mgr.GetSessionEnumerator() }) else { return Vec::new() };
-        let n = unsafe { enumr.GetCount() }.unwrap_or(0);
-        let mut out = Vec::new();
-        for i in 0..n {
-            let Ok(ctrl) = (unsafe { enumr.GetSession(i) }) else { continue };
-            let Ok(ctrl2) = (unsafe { ctrl.cast::<IAudioSessionControl2>() }) else { continue };
-            let pid = unsafe { ctrl2.GetProcessId() }.unwrap_or(0);
-            if pid == 0 { continue; }
-            let active = matches!(unsafe { ctrl.GetState() }, Ok(s) if s.0 == 1 /* AudioSessionStateActive */);
-            let name = unsafe { ctrl.GetDisplayName() }.map(|p| unsafe { p.to_string() }.unwrap_or_default()).unwrap_or_default();
-            let exe = process_name(pid);
-            // skip the system-sounds session and bare svchost-type noise with no name
-            if name.is_empty() && exe.is_empty() { continue; }
-            out.push((pid, if name.is_empty() { exe.clone() } else { name }, exe, active));
-        }
-        out
-    }
-
-    /// Executable base name of a pid ("spotify.exe"), "" if it can't be read.
-    fn process_name(pid: u32) -> String {
-        let h = match unsafe { OpenProcess(PROCESS_ACCESS_RIGHTS(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */), false, pid) } {
-            Ok(h) => h,
-            Err(_) => return String::new(),
-        };
-        let mut buf = [0u16; 260];
-        let mut len = buf.len() as u32;
-        let r = unsafe { QueryFullProcessImageNameW(h, PROCESS_NAME_FORMAT(0), windows::core::PWSTR(buf.as_mut_ptr()), &mut len) };
-        let _ = unsafe { windows::Win32::Foundation::CloseHandle(h) };
-        if r.is_err() { return String::new(); }
-        let s = String::from_utf16_lossy(&buf[..len as usize]);
-        s.rsplit(['\\', '/']).next().unwrap_or(&s).to_string()
-    }
-
-    fn friendly_name(dev: &IMMDevice) -> String {
+    /// (friendly name, the PROPVARIANT type tag we saw — 0 when the lookup failed).
+    /// PROPVARIANT layout, identical in the Windows SDK and in windows-rs 0.101:
+    ///   offset 0: vt (u16), then wReserved1..3 (6 bytes), offset 8: the value union.
+    /// The previous "raw" reinterpretation had these swapped — it read vt+reserved as the string
+    /// pointer and the pointer's low 16 bits as vt, so every lookup fell through to the catch-all.
+    fn friendly_name(dev: &IMMDevice) -> (String, u16) {
+        use windows::Win32::System::Variant::{VARENUM, VT_BSTR, VT_LPWSTR};
         let store: IPropertyStore = match unsafe { dev.Activate(CLSCTX_ALL, None) } {
             Ok(s) => s,
-            Err(_) => return String::new(),
+            Err(_) => return (String::new(), 0),
         };
-        let v = match unsafe { store.GetValue(&PKEY_Device_FriendlyName) } {
-            Ok(v) => v,
-            Err(_) => return String::new(),
-        };
-        // Real Windows PROPVARIANT: value union at offset 0 (pwszVal for VT_LPWSTR), vt at
-        // offset 8. windows-rs models it vt-first, so its `pwszVal` field actually reads the
-        // real vt — read the raw bytes instead (this is why every device used to come back
-        // nameless).
-        #[repr(C)]
-        struct Raw { ptr: *const u16, vt: u16, _reserved: [u16; 3] }
-        let raw = unsafe { &*(std::ptr::addr_of!(v) as *const Raw) };
-        if raw.vt != 30 /* VT_LPWSTR */ || raw.ptr.is_null() { return String::new(); }
-        unsafe { windows::core::PWSTR(raw.ptr as *mut u16).to_string() }.unwrap_or_default()
+        for key in [PKEY_FRIENDLY, PKEY_NAME] {
+            let v = match unsafe { store.GetValue(&key) } { Ok(v) => v, Err(_) => continue };
+            // windows-rs: PROPVARIANT { Anonymous: union { Anonymous: { vt, reserved, union } } }
+            let inner = unsafe { &*v.Anonymous.Anonymous };
+            let vt = inner.vt.0;
+            match VARENUM(vt) {
+                VT_LPWSTR => {
+                    let s = unsafe { inner.Anonymous.pwszVal.to_string() }.unwrap_or_default();
+                    if !s.is_empty() { return (s, vt); }
+                },
+                VT_BSTR => { // 4-byte char count, then the wide chars
+                    let p = unsafe { (std::ptr::addr_of!(inner.Anonymous.bstrVal) as *const *const u16).read_unaligned() };
+                    if !p.is_null() {
+                        let chars = unsafe { *(p as *const u32) } as usize;
+                        let s = unsafe { String::from_utf16_lossy(std::slice::from_raw_parts(p.add(1), chars)) };
+                        if !s.is_empty() { return (s, vt); }
+                    }
+                },
+                _ => {}
+            }
+        }
+        (String::new(), 0)
     }
 
     /// (device id, friendly name) for every active endpoint of `dataflow` (1 = capture, 0 = render).
@@ -154,10 +138,15 @@ mod imp {
         };
         let n = unsafe { coll.GetCount() }.unwrap_or(0);
         let mut out = Vec::new();
+        let mut logged_fail = false;
         for i in 0..n {
             let dev = match unsafe { coll.Item(i) } { Ok(d) => d, Err(_) => continue };
             let id = unsafe { dev.GetId() }.ok().and_then(|p| unsafe { p.to_string().ok() }).unwrap_or_default();
-            let name = friendly_name(&dev);
+            let (name, vt) = friendly_name(&dev);
+            if name.is_empty() && !logged_fail {
+                logged_fail = true;
+                crate::logln!("capture: friendly-name lookup returned vt={vt} (31=LPWSTR, 8=BSTR, 0=activate/getvalue failed)");
+            }
             if !id.is_empty() { out.push((id, if name.is_empty() { "device".into() } else { name })); }
         }
         out
@@ -185,20 +174,18 @@ mod imp {
         }
     }
 
-    pub fn start_mic(quit: Arc<AtomicBool>, dev: String, tx: Sender<(String, Vec<f32>)>) -> thread::JoinHandle<()> {
+    pub fn start_mic(quit: Arc<AtomicBool>, dev: String, tx: Sender<Vec<f32>>) -> thread::JoinHandle<()> {
         MIC_STATE.store(super::ST_STARTING, Ordering::Relaxed);
         thread::spawn(move || run(1, false, dev, quit, tx, &MIC_LEVEL, &MIC_STATE, "mic"))
     }
-    /// System audio = WASAPI loopback of the default render endpoint, attributed per app:
-    /// each block carries the name of the single actively-playing app as its source override,
-    /// or "system" when several apps play at once (that genuinely is the mix), and blocks from
-    /// silent periods are dropped.
-    pub fn start_system(quit: Arc<AtomicBool>, dev: String, tx: Sender<(String, Vec<f32>)>) -> thread::JoinHandle<()> {
+    /// System audio = WASAPI loopback of the default render endpoint. Everything heard is tagged
+    /// `system`; silence gating is the VAD's job, not a session-enumeration guess.
+    pub fn start_system(quit: Arc<AtomicBool>, dev: String, tx: Sender<Vec<f32>>) -> thread::JoinHandle<()> {
         SYS_STATE.store(super::ST_STARTING, Ordering::Relaxed);
         thread::spawn(move || run(0, true, dev, quit, tx, &SYS_LEVEL, &SYS_STATE, "system"))
     }
 
-    fn run(dataflow: u32, loopback: bool, dev_id: String, quit: Arc<AtomicBool>, tx: Sender<(String, Vec<f32>)>,
+    fn run(dataflow: u32, loopback: bool, dev_id: String, quit: Arc<AtomicBool>, tx: Sender<Vec<f32>>,
            level: &AtomicU32, state: &AtomicU8, name: &str) {
         let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         if hr.is_err() { crate::logln!("capture[{name}]: CoInitializeEx {hr}"); state.store(super::ST_FAILED, Ordering::Relaxed); return; }
@@ -207,7 +194,7 @@ mod imp {
             crate::logln!("capture[{name}]: no endpoint (dataflow={dataflow})"); state.store(super::ST_FAILED, Ordering::Relaxed); return;
         };
         let id = unsafe { dev.GetId() }.ok().and_then(|p| unsafe { p.to_string().ok() }).unwrap_or_else(|| "?".to_string());
-        let fname = friendly_name(&dev);
+        let (fname, _) = friendly_name(&dev);
         crate::logln!("capture[{name}]: {fname} ({id}) loopback={loopback}");
         let client: IAudioClient = match unsafe { dev.Activate(CLSCTX_ALL, None) } {
             Ok(c) => c,
@@ -248,9 +235,6 @@ mod imp {
         let mut idle = Instant::now();
         let mut last_level = Instant::now();
         let mut peak = 0f32;
-        // per-app attribution: which app sessions are actively playing, re-checked every 500 ms
-        let mut last_app_check = Instant::now();
-        let mut active: Vec<String> = Vec::new();
 
         while !quit.load(Ordering::Relaxed) {
             let mut got = false;
@@ -286,34 +270,11 @@ mod imp {
                 }
             }
             idle = Instant::now();
-            if loopback && last_app_check.elapsed() >= Duration::from_millis(500) {
-                last_app_check = Instant::now();
-                let mut labels: Vec<String> = Vec::new();
-                for (_, nm, exe, on) in list_sessions() {
-                    if !on { continue; }
-                    let label = if !nm.is_empty() { nm } else { exe.trim_end_matches(".exe").to_string() };
-                    if label.is_empty() { continue; }
-                    if !labels.iter().any(|l| l.eq_ignore_ascii_case(&label)) { labels.push(label); }
-                }
-                active = labels;
-            }
-            let tag;
-            if loopback {
-                if active.is_empty() {
-                    // nothing is playing: drop what we pulled so silence never reaches the VAD
-                    acc.clear();
-                    carry.clear();
-                    continue;
-                }
-                tag = if active.len() == 1 { active[0].clone() } else { "system".to_string() };
-            } else {
-                tag = String::new(); // mic: source_thread keeps its own "mic" label
-            }
             acc.extend_from_slice(&carry);
             carry.clear();
             while acc.len() >= block {
                 let chunk: Vec<f32> = acc.drain(..block).collect();
-                if tx.send((tag.clone(), chunk)).is_err() { break; }
+                if tx.send(chunk).is_err() { break; }
             }
         }
         level.store((0f32).to_bits(), Ordering::Relaxed);
@@ -323,7 +284,7 @@ mod imp {
 
     /// Capture `secs` of audio from one device and hand it back — the settings "Test" button.
     pub fn capture_burst(dataflow: u32, loopback: bool, dev_id: String, secs: u32) -> Vec<f32> {
-        let (tx, rx): (std::sync::mpsc::Sender<(String, Vec<f32>)>, std::sync::mpsc::Receiver<(String, Vec<f32>)>) = std::sync::mpsc::channel();
+        let (tx, rx): (std::sync::mpsc::Sender<Vec<f32>>, std::sync::mpsc::Receiver<Vec<f32>>) = std::sync::mpsc::channel();
         let quit = Arc::new(AtomicBool::new(false));
         let q2 = quit.clone();
         let h = thread::spawn(move || run(dataflow, loopback, dev_id, q2, tx, &AtomicU32::new(0), &AtomicU8::new(0), "test"));
@@ -331,7 +292,7 @@ mod imp {
         let deadline = Instant::now() + Duration::from_secs(secs as u64);
         while Instant::now() < deadline {
             match rx.recv_timeout(Duration::from_millis(100)) {
-                Ok((_, b)) => out.extend_from_slice(&b),
+                Ok(b) => out.extend_from_slice(&b),
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 _ => {}
             }

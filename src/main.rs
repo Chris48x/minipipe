@@ -6,6 +6,7 @@
 // No logins, no deps, no installer.
 
 mod capture;
+mod models;
 mod music;
 mod settings;
 mod store;
@@ -27,6 +28,7 @@ const SETTINGS_UI: &str = include_str!("../web/settings.html");
 
 const PREROLL: usize = 3200;      // 200 ms kept before speech onset
 const MIN_SEG_S: f32 = 1.2;       // minimum segment buffer (s) — blips and half-words never get a decode
+const MUSIC_FLAT_GATE: f32 = 0.05; // spectral flatness above this (system audio) = music, not speech
 
 struct Segment { src: String, ts: i64, pcm: Vec<f32> }
 
@@ -34,7 +36,7 @@ struct Seg {
     vad: tinyasr::Vad,
     set: Arc<settings::SettingsStore>,
     paused: Arc<AtomicBool>,
-    models: Option<Arc<tinyasr::Models>>,
+    models: Option<Arc<models::Slot>>,
     live: Arc<Live>,
     st: tinyasr::VadState,
     src: String, // "mic" / "system" / "file", or the name of the app whose audio is being logged
@@ -50,9 +52,14 @@ struct Seg {
     carry: Vec<f32>,   // < 512 samples left over from the previous block
 }
 
+/// Which live slot a source's partial goes in. Sources are only ever "mic", "system" or "file".
+fn live_slot<'a>(live: &'a Live, src: &str) -> &'a Mutex<crate::web::LiveSlot> {
+    match src { "mic" => &live.mic, "file" => &live.file, _ => &live.system }
+}
+
 impl Seg {
     fn new(vad_bytes: &[u8], src: &'static str, set: Arc<settings::SettingsStore>, paused: Arc<AtomicBool>,
-           models: Option<Arc<tinyasr::Models>>, live: Arc<Live>) -> Self {
+           models: Option<Arc<models::Slot>>, live: Arc<Live>) -> Self {
         Seg {
             vad: tinyasr::Vad::from_onnx(vad_bytes).expect("vad model"),
             set, paused, models, live,
@@ -105,7 +112,9 @@ impl Seg {
                     } else if std::env::var("MINIPIPE_DEBUG").is_ok() {
                         logln!("[{}] dropped {}s buffer / {:.2}s speech", self.src, pcm.len() as f32 / 16000.0, self.speech);
                     }
-                } else if conf.live && !self.part_busy.load(Ordering::Relaxed) && self.buf.len() - self.last_part >= 32000 {
+                } else if conf.live && !self.part_busy.load(Ordering::Relaxed)
+                    && !WORKER_BUSY.load(Ordering::Relaxed)
+                    && self.buf.len() - self.last_part >= 32000 {
                     // live partial: re-decode what's recorded so far every ~2 s. Only the newest
                     // ~12 s — re-decoding the whole buffer every 2 s turned a 60 s segment into 30
                     // full decodes (CPU spikes, and the worker starved on slow machines). One at a
@@ -118,13 +127,13 @@ impl Seg {
                         let lang = conf.lang.clone();
                         let busy = self.part_busy.clone();
                         let gen = {
-                            let slot = match src.as_str() { "mic" => &live.mic, "system" => &live.system, "file" => &live.file, _ => &live.app };
+                            let slot = live_slot(&live, &src);
                             slot.lock().unwrap().gen
                         };
                         busy.store(true, Ordering::Relaxed);
                         std::thread::spawn(move || {
-                            let text = decode_snapshot(&models, &lang, &snap);
-                            let slot = match src.as_str() { "mic" => &live.mic, "system" => &live.system, "file" => &live.file, _ => &live.app };
+                            let text = decode_snapshot(&models.get(), &lang, &snap);
+                            let slot = live_slot(&live, &src);
                             let mut s = slot.lock().unwrap();
                             if s.gen == gen { s.text = text; s.src = src.clone(); s.ts = store::now(); }
                             busy.store(false, Ordering::Relaxed);
@@ -139,7 +148,7 @@ impl Seg {
     }
 
     fn clear_live(&self) {
-        let slot = match self.src.as_str() { "mic" => &self.live.mic, "system" => &self.live.system, "file" => &self.live.file, _ => &self.live.app };
+        let slot = live_slot(&self.live, &self.src);
         let mut s = slot.lock().unwrap();
         s.gen += 1; // any in-flight partial decode for an older segment is now stale
         s.text.clear();
@@ -148,7 +157,7 @@ impl Seg {
 }
 
 /// Decode a snapshot with greedy beam-1 (partials don't need full quality).
-fn decode_snapshot(models: &Arc<tinyasr::Models>, lang: &str, pcm: &[f32]) -> String {
+fn decode_snapshot(models: &tinyasr::Models, lang: &str, pcm: &[f32]) -> String {
     let Ok(mut tr) = tinyasr::Transcription::new(models, lang, 1) else { return String::new() };
     tr.push(pcm);
     tr.finish();
@@ -231,7 +240,17 @@ fn hms(ts: i64) -> String {
 static SPEED_X: AtomicU32 = AtomicU32::new(0);
 pub fn speed_x() -> f32 { f32::from_bits(SPEED_X.load(Ordering::Relaxed)) }
 
+/// True while the transcription worker is decoding a full segment. Live partials check this:
+/// they used to run concurrently with the worker, and both grabbed every core
+/// (`Models::set_threads` is global), which is where the 60 s segments that took 21 s / 31 s
+/// came from — 2.8× and 1.9× realtime on a machine that otherwise does 40–100×.
+static WORKER_BUSY: AtomicBool = AtomicBool::new(false);
+
 fn main() {
+    // ureq is built with `rustls-no-provider` so the tree stays on ring instead of aws-lc-rs (which
+    // would want cmake/nasm for a static Windows build). That means picking the provider by hand.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     let args: Vec<String> = std::env::args().collect();
     let get = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1).cloned());
     let has = |k: &str| args.iter().any(|a| a == k);
@@ -247,6 +266,22 @@ fn main() {
     }
 
     let data = data_dir(get("--data"));
+    // Open the log file first: in the GUI build there is no console, so anything logged before
+    // this point (including a bind failure) would otherwise vanish.
+    {
+        let _ = std::fs::create_dir_all(&data); // the log lives directly in it
+        let logpath = data.join("minipipe.log");
+        // rotate a log that grew past the limit while we were away
+        if let Ok(m) = std::fs::metadata(&logpath) {
+            if m.len() >= LOG_ROTATE as u64 {
+                let _ = std::fs::remove_file(logpath.with_extension("log.1"));
+                let _ = std::fs::rename(&logpath, logpath.with_extension("log.1"));
+            }
+        }
+        *LOGF.lock().unwrap() = std::fs::OpenOptions::new().create(true).append(true).open(&logpath).ok();
+        if let Ok(m) = std::fs::metadata(&logpath) { LOGLEN.store(m.len() as usize, Ordering::Relaxed); }
+        *LOGPATH.lock().unwrap() = Some(logpath);
+    }
     let set = Arc::new(settings::SettingsStore::new(&data));
     // CLI flags win over the saved file, and get written back so the next run keeps them
     {
@@ -265,24 +300,26 @@ fn main() {
     let conf = set.get();
     let port: u16 = conf.port;
     let days: i64 = conf.days;
+
+    // Bind before anything expensive. A second instance used to load the 38 MB models, start WASAPI
+    // and spin up the VAD threads, then die on the bind — leaving two minipipes fighting over the
+    // same log files. Now it just points the browser at the running one and exits.
+    let listener = match std::net::TcpListener::bind(("127.0.0.1", port)) {
+        Ok(l) => l,
+        Err(e) => {
+            logln!("web: bind {port}: {e} — another minipipe is already running");
+            if conf.browser {
+                let url = format!("http://127.0.0.1:{port}");
+                open_browser(&url);
+            }
+            return;
+        }
+    };
     // use the machine, not a hardcoded 4; settings.threads (0 = auto) overrides
     let threads = if conf.threads > 0 { conf.threads as usize }
         else { std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) };
     let paused = Arc::new(AtomicBool::new(false));
     let store = Arc::new(store::Store::new(data.join("data")).expect("data dir"));
-    {
-        let logpath = data.join("minipipe.log");
-        // rotate a log that grew past the limit while we were away
-        if let Ok(m) = std::fs::metadata(&logpath) {
-            if m.len() >= LOG_ROTATE as u64 {
-                let _ = std::fs::remove_file(logpath.with_extension("log.1"));
-                let _ = std::fs::rename(&logpath, logpath.with_extension("log.1"));
-            }
-        }
-        *LOGF.lock().unwrap() = std::fs::OpenOptions::new().create(true).append(true).open(&logpath).ok();
-        if let Ok(m) = std::fs::metadata(&logpath) { LOGLEN.store(m.len() as usize, Ordering::Relaxed); }
-        *LOGPATH.lock().unwrap() = Some(logpath);
-    }
 
     logln!("minipipe {} — data {}", env!("CARGO_PKG_VERSION"), data.display());
     logln!("minipipe: {} threads, {} log entries loaded, storage {}",
@@ -290,9 +327,16 @@ fn main() {
     let pruned = store.prune(days);
     if pruned > 0 { logln!("minipipe: pruned {pruned} old files"); }
 
-    let mut m = tinyasr::Models::load(tinyasr::Files { asr: ASR_MODEL, vad: VAD_MODEL }).expect("load models");
-    m.set_threads(threads);
-    let models = Arc::new(m);
+    // The recognizer in use: whatever was downloaded into <data>/models, or the English model
+    // baked into the exe. Swappable at runtime from Settings, so no restart is needed.
+    let mdir = models::dir(&data);
+    let mut m = models::load(&mdir, &conf.model, VAD_MODEL, ASR_MODEL, threads)
+        .unwrap_or_else(|e| { logln!("minipipe: {e} — falling back to the built-in model");
+                             models::load(&mdir, "", VAD_MODEL, ASR_MODEL, threads).expect("load models") });
+    let _ = &mut m;
+    let models = Arc::new(models::Slot::new(m));
+    logln!("minipipe: recognizer {} — languages {}", if conf.model.is_empty() { "built-in (en-ru-uk)".to_string() } else { conf.model.clone() },
+        models.langs().join(", "));
 
     // --- transcription worker ---
     let (stx, srx): (Sender<Segment>, Receiver<Segment>) = channel();
@@ -338,15 +382,7 @@ fn main() {
         }
     });
 
-    // --- web UI: bind first, so the browser tab (and the tray) never race the listen ---
-    let listener = match std::net::TcpListener::bind(("127.0.0.1", port)) {
-        Ok(l) => l,
-        Err(e) => {
-            logln!("web: bind {port}: {e} — another minipipe may already be running");
-            return;
-        }
-    };
-
+    // --- web UI: the listener was bound at startup, before the models and the capture threads ---
     if conf.browser {
         let url = format!("http://127.0.0.1:{port}");
         std::thread::spawn(move || { open_browser(&url); });
@@ -366,18 +402,16 @@ fn main() {
         });
     }
 
-    web::serve(Arc::new(WebCtx { store, set, paused, models, live, started: Instant::now() }), UI, SETTINGS_UI, listener, count);
+    web::serve(Arc::new(WebCtx { store, set, paused, models, live, data: data.clone(), started: Instant::now() }), UI, SETTINGS_UI, listener, count);
 }
 
 /// One capture source, watched every second: start/stop on the mic/system toggle,
 /// restart when its device changes. The VAD pump reads until the capture thread's sender drops;
-/// a non-empty source override on a block (system audio carries the active app's name) re-tags
-/// the segment, so per-app logging needs no restart.
 fn source_thread(
     name: &'static str,
-    start: fn(Arc<AtomicBool>, String, Sender<(String, Vec<f32>)>) -> std::thread::JoinHandle<()>,
+    start: fn(Arc<AtomicBool>, String, Sender<Vec<f32>>) -> std::thread::JoinHandle<()>,
     vad_bytes: &'static [u8],
-    models: Arc<tinyasr::Models>,
+    models: Arc<models::Slot>,
     stx: Sender<Segment>,
     set: Arc<settings::SettingsStore>,
     paused: Arc<AtomicBool>,
@@ -393,7 +427,7 @@ fn source_thread(
             let wdev = if name == "mic" { conf.mic_dev.clone() } else { conf.sys_dev.clone() };
             if want && (!up || wdev != dev) {
                 quit.store(true, Ordering::Relaxed); // stop the previous instance, if any
-                let (ctx, crx): (Sender<(String, Vec<f32>)>, Receiver<(String, Vec<f32>)>) = channel();
+                let (ctx, crx): (Sender<Vec<f32>>, Receiver<Vec<f32>>) = channel();
                 let q = Arc::new(AtomicBool::new(false));
                 start(q.clone(), wdev.clone(), ctx);
                 up = true;
@@ -406,10 +440,7 @@ fn source_thread(
                 let set2 = set.clone();
                 std::thread::spawn(move || {
                     let mut seg = Seg::new(vad_bytes, name, set2, paused2, Some(models2), live2);
-                    for (ovr, block) in crx.iter() {
-                        if !ovr.is_empty() { seg.src = ovr; }
-                        seg.feed(&block, &stx2);
-                    }
+                    for block in crx.iter() { seg.feed(&block, &stx2); }
                 });
             } else if !want && up {
                 quit.store(true, Ordering::Relaxed);
@@ -422,37 +453,90 @@ fn source_thread(
     });
 }
 
-fn worker(models: Arc<tinyasr::Models>, store: Arc<store::Store>, set: Arc<settings::SettingsStore>, rx: Receiver<Segment>) {
+fn worker(models: Arc<models::Slot>, store: Arc<store::Store>, set: Arc<settings::SettingsStore>, rx: Receiver<Segment>) {
+    // Recent transcripts, for collapsing the mic/system double-capture: the speakers feed the mic,
+    // so the same sentence used to be logged twice (once [mic], once [system]) seconds apart.
+    let mut recent: Vec<(i64, String, String)> = Vec::new(); // (ts, src, normalised text)
     for seg in rx.iter() {
         let t0 = Instant::now();
         let conf = set.get();
         let dur = seg.pcm.len() as f32 / 16000.0;
-        let text = match tinyasr::Transcription::new(&models, &conf.lang, conf.beam.max(1) as usize) {
-            Ok(mut tr) => {
-                tr.push(&seg.pcm);
-                tr.finish();
-                let mut out = String::new();
-                for words in tr {
-                    for w in &words {
-                        if !out.is_empty() && !w.join { out.push(' '); }
-                        out.push_str(&w.text);
-                    }
-                }
-                out
+        // Opt-in music filter, system audio only: speech (even quiet mic speech) scores spectral
+        // flatness ~0.001–0.02, music 0.05–0.2. The 0.05 gate fires on clearly tonal audio and
+        // leaves voice untouched — that's why it's opt-in and off the mic path entirely.
+        if conf.music_skip && seg.src != "mic" && dur >= 8.0 {
+            let flat = music::mean_flatness(&seg.pcm, 0.01);
+            if flat >= MUSIC_FLAT_GATE {
+                logln!("[{}] {:.1}s skipped as music (flatness {:.3})", seg.src, dur, flat);
+                continue;
             }
-            Err(e) => { logln!("transcribe: {e}"); String::new() }
+        }
+        let text = {
+            WORKER_BUSY.store(true, Ordering::Relaxed);
+            let r = match tinyasr::Transcription::new(&models.get(), &conf.lang, conf.beam.max(1) as usize) {
+                Ok(mut tr) => {
+                    tr.push(&seg.pcm);
+                    tr.finish();
+                    let mut out = String::new();
+                    for words in tr {
+                        for w in &words {
+                            if !out.is_empty() && !w.join { out.push(' '); }
+                            out.push_str(&w.text);
+                        }
+                    }
+                    out
+                }
+                Err(e) => { logln!("transcribe: {e}"); String::new() }
+            };
+            WORKER_BUSY.store(false, Ordering::Relaxed);
+            r
         };
         let dt = t0.elapsed().as_secs_f32();
         if dt > 0.001 { SPEED_X.store((dur / dt).to_bits(), Ordering::Relaxed); }
         if text.trim().is_empty() {
-            logln!("[{}] {}s -> (no speech)", seg.src, dur);
+            logln!("[{}] {:.1}s -> (no speech)", seg.src, dur);
             continue;
         }
+        // Same words from the other source within 20 s = the same audio heard twice (speakers →
+        // mic, or two apps). Keep the first, drop the echo.
+        let norm = normalise(&text);
+        if let Some((ts, src, _)) = recent.iter().rev().find(|(ts, src, prev)| {
+            *src != seg.src && seg.ts - *ts <= 20 && similar(prev, &norm)
+        }) {
+            logln!("[{}] {:.1}s dropped as echo of [{}] at +{}s", seg.src, dur, src, seg.ts - ts);
+            continue;
+        }
+        recent.push((seg.ts, seg.src.clone(), norm));
+        if recent.len() > 24 { recent.drain(..recent.len() - 24); }
         match store.push(&seg.src, seg.ts, &seg.pcm, text.clone(), conf.audio) {
-            Ok(_) => logln!("[{}] {}s audio / {:.2}s decode ({}x): {}", seg.src, dur, dt, dur / dt.max(0.001), text.replace('\n', " ")),
+            Ok(_) => logln!("[{}] {:.1}s audio / {:.2}s decode ({:.1}x): {}", seg.src, dur, dt, dur / dt.max(0.001), text.replace('\n', " ")),
             Err(e) => logln!("store: {e}"),
         }
     }
+}
+
+/// Lowercase, strip punctuation, collapse whitespace — a stable key for "is this the same sentence".
+fn normalise(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// True when two normalised strings share most of their words. Word overlap, not edit distance:
+/// two decodes of the same audio differ by inserted/dropped words, not by typos.
+fn similar(a: &str, b: &str) -> bool {
+    if a.is_empty() || b.is_empty() { return false; }
+    if a == b { return true; }
+    let wa: Vec<&str> = a.split(' ').collect();
+    let wb: Vec<&str> = b.split(' ').collect();
+    if wa.len() < 4 || wb.len() < 4 { return false; } // too short to judge
+    let set: std::collections::HashSet<&str> = wa.iter().copied().collect();
+    let shared = wb.iter().filter(|w| set.contains(*w)).count();
+    let shortest = wa.len().min(wb.len());
+    shared as f32 / shortest as f32 >= 0.75
 }
 
 fn data_dir(arg: Option<String>) -> PathBuf {
@@ -552,4 +636,31 @@ fn parse_wav(b: &[u8]) -> (Vec<f32>, u32) {
         samples.chunks(channels as usize).map(|f| f.iter().sum::<f32>() / channels as f32).collect()
     };
     (mono, rate.max(1))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn echo_detection() {
+        // the Windows log's actual mic/system pairs
+        assert!(similar(
+            &normalise("All I know is the story they gave me of them being the franchise owners okay that's fine I'm just asking a couple questions too so I'm going to say"),
+            &normalise("All I know is the story they gave me of them being the franchise owners okay that's fine I'm just asking a couple questions too so I'm going to say")));
+        assert!(similar(
+            &normalise("They shut off my internet they took down my cameras and they're changing my locks"),
+            &normalise("Five year agreement we determined they shot off my internet they took down my cameras and they're changing my luck")));
+        // genuinely different speech must NOT collapse
+        assert!(!similar(
+            &normalise("The Windows telemetry has gotten really bad we've been talking about it for a long time now"),
+            &normalise("In Beijing a Chinese programmer is hunched over his Windows laptop and he is furious")));
+        assert!(!similar(&normalise("hello there"), &normalise("good morning")));
+    }
+    #[test]
+    fn jsonl_roundtrip() {
+        let e = store::Entry { t: 1798730174, src: "mic".into(), dur: 2.6, text: "quote \"here\"\nnewline".into(), file: String::new() };
+        let line = format!("{{\"t\":{},\"src\":\"{}\",\"dur\":{:.2},\"text\":{}}}", e.t, e.src, e.dur, store::json_str(&e.text));
+        let back = store::parse_entry(&line).unwrap();
+        assert_eq!(back.text, e.text);
+        assert_eq!(back.src, "mic");
+    }
 }
