@@ -30,6 +30,9 @@ pub struct Settings {
     /// Measured on Chris's machine (192 min of audio): live partials were 69% of all decode CPU
     /// and beam 8 was 3.7x slower per second than beam 1, so this cuts decode work ~12x.
     pub bg: bool,
+    /// Threads background mode may use. 2 keeps the burst small; decode is fast enough that it
+    /// barely matters, and Chris's 20–40% spikes came from using all cores at once.
+    pub bg_threads: u32,
 }
 
 impl Default for Settings {
@@ -38,7 +41,7 @@ impl Default for Settings {
             mic: true, system: true, lang: "en".into(), trail_ms: 800, max_s: 60, days: 30,
             port: 8421, browser: true, autostart: false,
             audio: false, beam: 4, live: true, threads: 0, music_skip: false,
-            mic_dev: String::new(), sys_dev: String::new(), model: String::new(), bg: false,
+            mic_dev: String::new(), sys_dev: String::new(), model: String::new(), bg: false, bg_threads: 2,
         }
     }
 }
@@ -48,6 +51,17 @@ impl Settings {
     pub fn eff_beam(&self) -> u32 { if self.bg { 1 } else { self.beam.max(1) } }
     /// Whether live partials run: never in background mode.
     pub fn eff_live(&self) -> bool { self.live && !self.bg }
+
+    /// How many threads decoding may use. `threads` 0 means "every core", which on a 16-thread
+    /// machine meant each finished segment burst across all 16 at once — Chris measured 20–40% CPU
+    /// spikes, which is the opposite of what background mode is for. Decoding is cheap (measured:
+    /// 3.6% of one core across 192 min of audio), so a couple of threads still run far faster than
+    /// realtime and the burst is small enough to not notice.
+    pub fn eff_threads(&self, cores: usize) -> usize {
+        if self.bg { (self.bg_threads as usize).min(cores.max(1)) }
+        else if self.threads > 0 { (self.threads as usize).min(cores.max(1)) }
+        else { cores.max(1) }
+    }
     pub fn load(path: &Path) -> Settings {
         match fs::read_to_string(path) {
             Ok(body) => Settings::load_from_str(&body),
@@ -77,6 +91,7 @@ impl Settings {
                 "sys_dev" => s.sys_dev = v,
                 "model" => s.model = v,
                 "bg" => s.bg = v == "true",
+                "bg_threads" => s.bg_threads = v.parse().unwrap_or(2).max(1),
                 _ => {}
             }
         }
@@ -89,10 +104,10 @@ impl Settings {
 
     pub fn json(&self) -> String {
         format!(
-            "{{\"mic\":{},\"system\":{},\"lang\":{},\"trail_ms\":{},\"max_s\":{},\"days\":{},\"port\":{},\"browser\":{},\"autostart\":{},\"audio\":{},\"beam\":{},\"live\":{},\"threads\":{},\"music_skip\":{},\"mic_dev\":{},\"sys_dev\":{},\"model\":{},\"bg\":{}}}",
+            "{{\"mic\":{},\"system\":{},\"lang\":{},\"trail_ms\":{},\"max_s\":{},\"days\":{},\"port\":{},\"browser\":{},\"autostart\":{},\"audio\":{},\"beam\":{},\"live\":{},\"threads\":{},\"music_skip\":{},\"mic_dev\":{},\"sys_dev\":{},\"model\":{},\"bg\":{},\"bg_threads\":{}}}",
             self.mic, self.system, crate::store::json_str(&self.lang), self.trail_ms, self.max_s, self.days, self.port, self.browser, self.autostart,
             self.audio, self.beam, self.live, self.threads, self.music_skip,
-            crate::store::json_str(&self.mic_dev), crate::store::json_str(&self.sys_dev), crate::store::json_str(&self.model), self.bg
+            crate::store::json_str(&self.mic_dev), crate::store::json_str(&self.sys_dev), crate::store::json_str(&self.model), self.bg, self.bg_threads
         )
     }
 
@@ -118,6 +133,7 @@ impl Settings {
                 "sys_dev" => self.sys_dev = v.clone(),
                 "model" => self.model = v.clone(),
                 "bg" => self.bg = v == "true",
+                "bg_threads" => self.bg_threads = v.parse().unwrap_or(self.bg_threads).max(1),
                 _ => {}
             }
         }

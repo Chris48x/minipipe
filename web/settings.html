@@ -89,7 +89,7 @@ textarea{width:100%;font:12px ui-monospace,Consolas,monospace;height:70px}
 <body>
 <header>
   <h1>mini<span>pipe</span> · settings</h1>
-  <select id="theme" title="Theme">
+  <select title="Theme" @change="theme($event.target.value)">
     <option value="dark">Dark</option>
     <option value="light">Light</option>
     <option value="nord">Nord</option>
@@ -98,64 +98,79 @@ textarea{width:100%;font:12px ui-monospace,Consolas,monospace;height:70px}
   </select>
   <a class="back" href="/">← back to the log</a>
 </header>
-<main>
 
-<section>
+<main x-data="settingsApp()" x-init="init()">
+
+<template x-if="loading"><section><p class="hint">loading settings…</p></section></template>
+
+<section x-show="!loading">
   <h2>Sources</h2>
   <div class="row">
-    <label class="inline"><input type="checkbox" id="mic"> Mic</label>
-    <div class="meter"><i id="m_mic"></i></div>
-    <button id="test_mic">Test (3 s)</button>
+    <label class="inline"><input type="checkbox" x-model="s.mic" @change="save('mic')"> Mic</label>
+    <div class="meter"><i data-meter="mic"></i></div>
+    <button @click="test('mic')">Test (3 s)</button>
   </div>
   <div class="row">
-    <label class="inline"><input type="checkbox" id="system"> System audio</label>
-    <div class="meter"><i id="m_system"></i></div>
-    <button id="test_system">Test (3 s)</button>
+    <label class="inline"><input type="checkbox" x-model="s.system" @change="save('system')"> System audio</label>
+    <div class="meter"><i data-meter="system"></i></div>
+    <button @click="test('system')">Test (3 s)</button>
   </div>
-  <div class="row">
-    <span class="hint" id="testout" style="flex:1"></span>
-  </div>
+  <div class="row"><span class="hint" x-text="testout" style="flex:1"></span></div>
   <div class="hint">Both sources use your Windows default device — switch defaults in the sound
   panel and minipipe follows. System audio is the mix coming out of your speakers (WASAPI loopback),
   logged as one source. A bar that never moves means the device itself is silent or muted — not
   minipipe. Test captures 3 s and transcribes them on the spot.</div>
 </section>
 
-<section>
+<section x-show="!loading">
   <h2>Transcription</h2>
   <div class="row">
-    <label class="inline"><input type="checkbox" id="bg"> Background mode</label>
-    <span class="hint">Log quietly for long runs: no live partials, greedy decoding. Roughly
-    12× less decode CPU than live + beam 8 on the same audio. Text still lands in the log, just
-    a few seconds after you stop talking instead of as you speak.</span>
+    <label class="inline"><input type="checkbox" x-model="s.bg" @change="saveBg()"> Background mode</label>
+    <span class="hint" x-text="bgHint"></span>
   </div>
   <div class="row">
     <label>Language
-      <select id="lang"></select>
+      <select x-model="s.lang" @change="save('lang')">
+        <template x-for="l in langs" :key="l"><option :value="l" x-text="l"></option></template>
+      </select>
     </label>
     <label>Recognizer
-      <select id="model"></select>
+      <select :value="s.model" @change="useModel($event.target.value)">
+        <option value="">Built-in (en, ru, uk)</option>
+        <template x-for="n in installed" :key="n"><option :value="n" x-text="n"></option></template>
+      </select>
     </label>
     <label>Beam width
-      <select id="beam"><option value="1">1 — greedy, fastest</option><option value="4" selected>4 — default</option><option value="8">8 — slower, better</option></select>
+      <select x-model="s.beam" :disabled="s.bg" @change="save('beam')">
+        <option :value="1">1 — greedy, fastest</option>
+        <option :value="4">4 — default</option>
+        <option :value="8">8 — slower, better</option>
+      </select>
     </label>
-    <label class="inline"><input type="checkbox" id="live"> Live partial transcripts</label>
-    <label class="inline"><input type="checkbox" id="music_skip"> Skip music in system audio</label>
-  </div>
-  <div class="row" id="modelrow">
-    <label class="inline">Other languages
-      <select id="avail" style="min-width:260px"></select>
-    </label>
-    <button id="getmodel" class="btn">Install</button>
-    <span id="modelmsg" class="hint"></span>
-    <p class="hint">Recognizers come from the <a href="https://github.com/dkaraush/tinyasr/tree/main/models" rel="noopener">tinyasr models folder</a> — about 30–40 MB each, downloaded once into your minipipe folder and used offline from then on. The built-in English model keeps working until you install one.</p>
+    <label class="inline"><input type="checkbox" x-model="s.live" :disabled="s.bg" @change="save('live')"> Live partial transcripts</label>
+    <label class="inline"><input type="checkbox" x-model="s.music_skip" @change="save('music_skip')"> Skip music in system audio</label>
   </div>
   <div class="row">
-    <label>Silence ends a segment — <span id="trail_v"></span> ms
-      <input type="range" id="trail" min="200" max="3000" step="100">
+    <label class="inline">Other languages
+      <select x-model="pick" style="min-width:260px">
+        <template x-if="!avail.length"><option value="">everything is installed</option></template>
+        <template x-for="a in avail" :key="a.name">
+          <option :value="a.name" x-text="a.name + ' — ' + a.mb.toFixed(1) + ' MB'"></option>
+        </template>
+      </select>
     </label>
-    <label>Longest segment — <span id="max_v"></span> s
-      <input type="range" id="max_s" min="10" max="120" step="5">
+    <button class="btn" :disabled="!pick || installing" @click="install()">
+      <span x-text="installing ? 'Installing…' : 'Install'"></span>
+    </button>
+    <span class="hint" x-text="modelmsg"></span>
+    <p class="hint">Recognizers come from the <a href="https://github.com/dkaraush/tinyasr/tree/main/models" rel="noopener">tinyasr models folder</a> — about 30–40 MB each, downloaded once into your minipipe folder and used offline from then on. Installing one <b>replaces</b> the active recognizer rather than adding to it. The built-in English model keeps working until you install one.</p>
+  </div>
+  <div class="row">
+    <label>Silence ends a segment — <span x-text="s.trail_ms"></span> ms
+      <input type="range" x-model="s.trail_ms" min="200" max="3000" step="100" @change="save('trail_ms')">
+    </label>
+    <label>Longest segment — <span x-text="s.max_s"></span> s
+      <input type="range" x-model="s.max_s" min="10" max="120" step="5" @change="save('max_s')">
     </label>
   </div>
   <div class="hint">Shorter silence = snappier transcripts; longer = fewer mid-sentence cuts.
@@ -165,215 +180,190 @@ textarea{width:100%;font:12px ui-monospace,Consolas,monospace;height:70px}
   default because it's opt-in — music otherwise stays logged under `system`.</div>
 </section>
 
-<section>
+<section x-show="!loading">
   <h2>Storage</h2>
   <div class="row">
-    <label class="inline"><input type="checkbox" id="audio"> Store audio too (wav files)</label>
+    <label class="inline"><input type="checkbox" x-model="s.audio" @change="save('audio')"> Store audio too (wav files)</label>
     <label>Keep audio for (days)
-      <input type="number" id="days" min="1" max="3650" style="width:100px">
+      <input type="number" x-model="s.days" min="1" max="3650" style="width:100px" @change="save('days')">
     </label>
-    <button id="prune">Delete old audio now</button>
-    <button id="delall">Delete all audio now</button>
+    <button @click="prune()">Delete old audio now</button>
+    <button @click="delall()">Delete all audio now</button>
   </div>
   <div class="row">
     <a href="/api/export"><button type="button">Export (download all JSONL)</button></a>
-    <label style="flex:1">Import JSONL <textarea id="importbox" placeholder="paste JSONL lines here…"></textarea></label>
-    <button id="import">Import</button>
+    <label style="flex:1">Import JSONL <textarea x-model="importbox" placeholder="paste JSONL lines here…"></textarea></label>
+    <button @click="importJsonl()">Import</button>
   </div>
   <div class="hint">Text-only is the default: about 2 MB per day instead of ~2.8 GB of wav. The JSONL files
   (<code>minipipe-data\data\log\</code>) are the single source of truth and are human-readable.</div>
 </section>
 
-<section>
+<section x-show="!loading">
   <h2>System</h2>
   <div class="row">
     <label>Port <span class="hint">(restart required)</span>
-      <input type="number" id="port" min="1024" max="65535" style="width:100px">
+      <input type="number" x-model="s.port" min="1024" max="65535" style="width:100px" @change="save('port')">
     </label>
     <label>Threads for decoding (0 = auto)
-      <input type="number" id="threads" min="0" max="64" style="width:100px">
+      <input type="number" x-model="s.threads" min="0" max="64" style="width:100px" @change="save('threads')">
     </label>
-    <label class="inline"><input type="checkbox" id="browser"> Open browser on start</label>
-    <label class="inline"><input type="checkbox" id="autostart"> Start with Windows</label>
+    <label>Background mode threads
+      <input type="number" x-model="s.bg_threads" min="1" max="16" style="width:100px" @change="saveBg()">
+    </label>
+    <label class="inline"><input type="checkbox" x-model="s.browser" @change="save('browser')"> Open browser on start</label>
+    <label class="inline"><input type="checkbox" x-model="s.autostart" @change="save('autostart')"> Start with Windows</label>
   </div>
+  <div class="hint">Background mode caps decoding to its own thread count so a finished segment
+  doesn't wake every core. 2 is usually plenty — decoding is fast enough that it still runs far
+  faster than realtime.</div>
 </section>
 
-<section>
+<section x-show="!loading">
   <h2>Diagnostics</h2>
   <div class="diag">
-    <div><b id="d_version">–</b><span>version</span></div>
-    <div><b id="d_uptime">–</b><span>uptime</span></div>
-    <div><b id="d_entries">–</b><span>entries today</span></div>
-    <div><b id="d_speed">–</b><span>decode speed (× realtime)</span></div>
-    <div><b id="d_mic">–</b><span>mic capture</span></div>
-    <div><b id="d_sys">–</b><span>system capture</span></div>
-    <div><b id="d_text">–</b><span>text stored</span></div>
-    <div><b id="d_audio">–</b><span>audio stored</span></div>
+    <div><b x-text="'v'+st.version"></b><span>version</span></div>
+    <div><b x-text="uptime"></b><span>uptime</span></div>
+    <div><b x-text="st.entries_today"></b><span>entries today</span></div>
+    <div><b x-text="st.speed_x>0 ? st.speed_x.toFixed(0)+'×' : '–'"></b><span>decode speed (× realtime)</span></div>
+    <div><b :style="stateColor(st.mic_state)" x-text="stateText(st.mic_state)"></b><span>mic capture</span></div>
+    <div><b :style="stateColor(st.sys_state)" x-text="stateText(st.sys_state)"></b><span>system capture</span></div>
+    <div><b x-text="bytes(st.text_bytes)"></b><span>text stored</span></div>
+    <div><b x-text="bytes(st.audio_bytes)+(st.audio_on?'':' (audio off)')"></b><span>audio stored</span></div>
   </div>
-  <pre id="logtail">loading log…</pre>
+  <pre x-text="logtail">loading log…</pre>
 </section>
 
 </main>
-<div id="toast">saved</div>
+<div id="toast" :class="{show:toastOn}" x-text="toastMsg">saved</div>
 
 <script>
-const $=s=>document.querySelector(s);
-// --- theme: applied before first paint to avoid a flash ---
-const THEMES=["dark","light","nord","solarized","hc"];
-{
-  let th="dark";
-  try{ th=localStorage.getItem("mp-theme")||"dark"; }catch(e){}
-  document.documentElement.dataset.theme=THEMES.includes(th)?th:"dark";
-}
-let toastT=null;
-function toast(msg){ const t=$('#toast'); t.textContent=msg||'saved'; t.classList.add('show');
-  clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'),1500); }
-function bytes(n){ if(n<1024) return n+' B'; if(n<1048576) return (n/1024).toFixed(0)+' KB';
-  if(n<1073741824) return (n/1048576).toFixed(1)+' MB'; return (n/1073741824).toFixed(2)+' GB'; }
-async function save(obj){ await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)}); toast(); }
+function settingsApp(){
+  return {
+    loading: true,
+    s: {},            // the settings object from /api/settings
+    langs: ['en'], installed: [], avail: [],
+    pick: '', modelmsg: '', installing: false,
+    importbox: '', testout: '',
+    st: {version:'0', entries_today:0, speed_x:0, mic_state:0, sys_state:0, text_bytes:0, audio_bytes:0, audio_on:false},
+    logtail: '', toastOn: false, toastMsg: 'saved',
+    toastT: null,
 
-$('#theme').value=document.documentElement.dataset.theme;
-$('#theme').onchange=e=>{
-  document.documentElement.dataset.theme=e.target.value;
-  try{ localStorage.setItem("mp-theme",e.target.value); }catch(_){}
-};
+    init(){ this.loadSettings(); this.diags(); },
 
-// --- load current settings ---
-async function init(){
-  let s;
-  try{ s=await (await fetch('/api/settings')).json(); }catch(e){ return; }
-  $('#mic').checked=s.mic; $('#system').checked=s.system;
-  await modellist(s);
-  $('#beam').value=s.beam; $('#live').checked=s.live; $('#music_skip').checked=!!s.music_skip;
-  $('#bg').checked=!!s.bg;
-  // background mode overrides both; grey them out so it's clear which one is in charge
-  $('#beam').disabled=s.bg; $('#live').disabled=s.bg;
-  $('#trail').value=s.trail_ms; $('#trail_v').textContent=s.trail_ms;
-  $('#max_s').value=s.max_s; $('#max_v').textContent=s.max_s;
-  $('#audio').checked=s.audio; $('#days').value=s.days;
-  $('#port').value=s.port; $('#threads').value=s.threads;
-  $('#browser').checked=s.browser; $('#autostart').checked=s.autostart;
-}
+    async loadSettings(){
+      try{
+        this.s = await (await fetch('/api/settings')).json();
+        const m = await (await fetch('/api/models')).json();
+        this.langs = (m.langs && m.langs.length) ? m.langs : ['en'];
+        this.installed = m.installed || [];
+        this.avail = (m.available||[]).filter(a=>!a.installed);
+        if(!this.langs.includes(this.s.lang)) this.s.lang = this.langs[0];
+      }catch(e){}
+      this.loading = false;
+    },
 
-// --- recognizers: installed ones drive the dropdowns, GitHub's list drives the installer ---
-async function modellist(s){
-  let m={active:s.model||'',langs:[],installed:[],available:[]};
-  try{ m=await (await fetch('/api/models')).json(); }catch(_){}
-  // Language options come from the recognizer actually in use, not a hardcoded trio.
-  const langs=(m.langs&&m.langs.length?m.langs:['en']);
-  $('#lang').innerHTML=langs.map(l=>`<option value="${l}">${l}</option>`).join('');
-  $('#lang').value=langs.includes(s.lang)?s.lang:langs[0];
-  const opts=['<option value="">Built-in (en, ru, uk)</option>']
-    .concat(m.installed.map(n=>`<option value="${n}">${n}</option>`));
-  $('#model').innerHTML=opts.join('');
-  $('#model').value=m.active||'';
-  const av=m.available.filter(a=>!a.installed);
-  $('#avail').innerHTML=av.length
-    ? av.map(a=>`<option value="${a.name}">${a.name} — ${a.mb.toFixed(1)} MB</option>`).join('')
-    : '<option value="">everything is installed</option>';
-  $('#getmodel').disabled=!av.length;
-}
+    toast(msg){
+      this.toastMsg = msg || 'saved'; this.toastOn = true;
+      clearTimeout(this.toastT);
+      this.toastT = setTimeout(()=>this.toastOn=false, 1500);
+    },
 
-$('#getmodel').onclick=async()=>{
-  const name=$('#avail').value;
-  if(!name) return;
-  const msg=$('#modelmsg');
-  msg.textContent='Downloading '+name+'…';
-  try{
-    const r=await (await fetch('/api/models/install?name='+encodeURIComponent(name),{method:'POST'})).json();
-    if(!r.ok){ msg.textContent='Failed: '+(r.error||'unknown'); return; }
-    msg.textContent='Installed '+r.file+' ('+r.langs.join(', ')+')';
-    const s=await (await fetch('/api/settings')).json();
-    await modellist(s);
-  }catch(e){ msg.textContent='Failed: '+e; }
-};
+    async save(k){
+      const v = this.s[k];
+      await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({[k]: typeof v === 'string' ? v : v})});
+      this.toast();
+    },
 
-$('#model').onchange=e=>{
-  const v=e.target.value;
-  fetch('/api/models/use?name='+encodeURIComponent(v),{method:'POST'}).then(async()=>{
-    const s=await (await fetch('/api/settings')).json();
-    await modellist(s); toast();
-  });
-};
+    // background mode changes the decoder thread pool server-side, so it needs a round trip
+    async saveBg(){
+      await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({bg:this.s.bg, bg_threads:this.s.bg_threads})});
+      this.toast(this.s.bg ? 'background mode on' : 'background mode off');
+    },
 
-// --- instant-apply controls ---
-$('#mic').onchange=e=>save({mic:e.target.checked});
-$('#system').onchange=e=>save({system:e.target.checked});
-$('#lang').onchange=e=>save({lang:e.target.value});
-$('#beam').onchange=e=>save({beam:+e.target.value});
-$('#live').onchange=e=>save({live:e.target.checked});
-$('#music_skip').onchange=e=>save({music_skip:e.target.checked});
-$('#bg').onchange=async e=>{
-  await save({bg:e.target.checked});
-  $('#beam').disabled=e.target.checked; $('#live').disabled=e.target.checked;
-};
-$('#trail').oninput=e=>$('#trail_v').textContent=e.target.value;
-$('#trail').onchange=e=>save({trail_ms:+e.target.value});
-$('#max_s').oninput=e=>$('#max_v').textContent=e.target.value;
-$('#max_s').onchange=e=>save({max_s:+e.target.value});
-$('#audio').onchange=e=>save({audio:e.target.checked});
-$('#days').onchange=e=>save({days:+e.target.value});
-$('#port').onchange=e=>save({port:+e.target.value});
-$('#threads').onchange=e=>save({threads:+e.target.value});
-$('#browser').onchange=e=>save({browser:e.target.checked});
-$('#autostart').onchange=e=>save({autostart:e.target.checked});
-// Device pickers are gone: minipipe always uses the Windows default device for each source.
-// Per-device selection never worked usefully — the friendly-name lookup returned empty for every
-// endpoint, so the dropdown listed the same fallback word over and over, and a saved id could
-// silently point at a device that no longer existed. Switching defaults in the sound panel is the
-// one place that is always true, so that is what we follow.
+    get bgHint(){
+      return this.s.bg
+        ? 'On: no live partials, greedy decoding, and decoding capped to ' + this.s.bg_threads +
+          ' thread(s). Roughly 12× less decode CPU than live + beam 8. Text still lands in the log, just a few seconds after you stop talking.'
+        : 'Log quietly for long runs: no live partials, greedy decoding, and decoding capped to a couple of threads. Text still lands in the log, just a few seconds after you stop talking instead of as you speak.';
+    },
 
-// --- level meters, ~4×/s ---
-async function levels(){
-  try{
-    const l=await (await fetch('/api/levels')).json();
-    $('#m_mic').style.width=Math.min(100,l.mic*300)+'%';
-    $('#m_system').style.width=Math.min(100,l.system*300)+'%';
-  }catch(e){}
-}
-setInterval(levels,250);
+    async test(src){
+      this.testout = src + ': capturing 3 s…';
+      try{
+        const r = await (await fetch('/api/test?src='+src)).json();
+        this.testout = src + ': “' + r.text + '”';
+      }catch(e){ this.testout = src + ': test failed'; }
+    },
 
-// --- test capture ---
-for(const src of ['mic','system']){
-  $('#test_'+src).onclick=async()=>{
-    $('#testout').textContent=src+': capturing 3 s…';
-    try{
-      const r=await (await fetch('/api/test?src='+src)).json();
-      $('#testout').textContent=src+': “'+r.text+'”';
-    }catch(e){ $('#testout').textContent=src+': test failed'; }
+    async install(){
+      if(!this.pick) return;
+      this.installing = true; this.modelmsg = 'Downloading ' + this.pick + '…';
+      try{
+        const r = await (await fetch('/api/models/install?name='+encodeURIComponent(this.pick),{method:'POST'})).json();
+        if(!r.ok){ this.modelmsg = 'Failed: ' + (r.error||'unknown'); }
+        else { this.modelmsg = 'Installed ' + r.file + ' (' + (r.langs||[]).join(', ') + ')'; }
+        await this.loadSettings();
+      }catch(e){ this.modelmsg = 'Failed: ' + e; }
+      this.installing = false;
+    },
+
+    async useModel(v){
+      await fetch('/api/models/use?name='+encodeURIComponent(v),{method:'POST'});
+      await this.loadSettings(); this.toast();
+    },
+
+    async prune(){ const r=await (await fetch('/api/prune')).json(); this.toast('removed '+r.removed+' old audio files'); },
+    async delall(){ const r=await (await fetch('/api/delete_audio')).json(); this.toast('deleted '+r.removed+' audio files'); },
+    async importJsonl(){
+      const box=this.importbox.trim(); if(!box) return;
+      const r=await (await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/x-ndjson'},body:box})).json();
+      this.toast('imported '+r.added+' entries'); this.importbox='';
+    },
+
+    bytes(n){ if(n<1024) return n+' B'; if(n<1048576) return (n/1024).toFixed(0)+' KB';
+      if(n<1073741824) return (n/1048576).toFixed(1)+' MB'; return (n/1073741824).toFixed(2)+' GB'; },
+    stateText(v){ return ['off','starting…','streaming','failed'][v] || '?'; },
+    stateColor(v){ return v===3 ? 'color:var(--bad)' : v===2 ? 'color:var(--mic)' : ''; },
+    get uptime(){
+      const u=this.st.uptime_s||0, d=Math.floor(u/86400), h=Math.floor(u%86400/3600), m=Math.floor(u%3600/60);
+      return (d?d+'d ':'')+(h?h+'h ':'')+m+'m';
+    },
+
+    theme(t){
+      document.documentElement.dataset.theme = t;
+      try{ localStorage.setItem('mp-theme', t); }catch(_){}
+    },
+
+    async diags(){
+      for(;;){
+        try{
+          this.st = await (await fetch('/api/status')).json();
+          this.logtail = await (await fetch('/api/logtail')).text();
+        }catch(e){}
+        await new Promise(r=>setTimeout(r,5000));
+      }
+    },
   };
 }
-
-// --- storage actions ---
-$('#prune').onclick=async()=>{ const r=await (await fetch('/api/prune')).json(); toast('removed '+r.removed+' old audio files'); };
-$('#delall').onclick=async()=>{ const r=await (await fetch('/api/delete_audio')).json(); toast('deleted '+r.removed+' audio files'); };
-$('#import').onclick=async()=>{
-  const box=$('#importbox').value.trim(); if(!box) return;
-  const r=await (await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/x-ndjson'},body:box})).json();
-  toast('imported '+r.added+' entries'); $('#importbox').value='';
-};
-
-// --- diagnostics ---
-async function diag(){
+// theme is applied before Alpine starts so there's no flash of the wrong palette
+{ let th='dark'; try{ th=localStorage.getItem('mp-theme')||'dark'; }catch(e){}
+  document.documentElement.dataset.theme = ['dark','light','nord','solarized','hc'].includes(th)?th:'dark'; }
+// Level meters change 4×/s, which is far too fast to route through Alpine's reactivity for no
+// benefit — nothing else reads them. A plain loop writing style.width directly is cheaper and
+// doesn't trigger a re-render of the whole settings tree four times a second.
+setInterval(async()=>{
   try{
-    const s=await (await fetch('/api/status')).json();
-    $('#d_version').textContent='v'+s.version;
-    const u=s.uptime_s, d=Math.floor(u/86400), h=Math.floor(u%86400/3600), m=Math.floor(u%3600/60);
-    $('#d_uptime').textContent=(d?d+'d ':'')+(h?h+'h ':'')+m+'m';
-    $('#d_entries').textContent=s.entries_today;
-    $('#d_speed').textContent=s.speed_x>0?s.speed_x.toFixed(0)+'×':'–';
-    const st=['off','starting…','streaming','failed'];
-    $('#d_mic').textContent=st[s.mic_state]||'?'; $('#d_mic').style.color=s.mic_state===3?'var(--bad)':s.mic_state===2?'var(--mic)':'';
-    $('#d_sys').textContent=st[s.sys_state]||'?'; $('#d_sys').style.color=s.sys_state===3?'var(--bad)':s.sys_state===2?'var(--mic)':'';
-    $('#d_text').textContent=bytes(s.text_bytes);
-    $('#d_audio').textContent=bytes(s.audio_bytes)+(s.audio_on?'':' (audio off)');
-    const tail=await (await fetch('/api/logtail')).text();
-    const pre=$('#logtail'); pre.textContent=tail; pre.scrollTop=pre.scrollHeight;
+    const l = await (await fetch('/api/levels')).json();
+    for(const m of document.querySelectorAll('[data-meter]')){
+      m.style.width = Math.min(100, (l[m.dataset.meter]||0)*300) + '%';
+    }
   }catch(e){}
-}
-setInterval(diag,5000);
-
-init(); diag();
+}, 250);
 </script>
+<!-- Alpine last: its CDN build auto-starts on a microtask, so the component above must exist first. -->
+<script src="/alpine.js"></script>
 </body>
 </html>

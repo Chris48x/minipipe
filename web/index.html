@@ -137,211 +137,215 @@ audio{height:32px;width:min(260px,100%);margin-top:9px;border-radius:8px}
 #hint{color:var(--faint);font-size:12px}
 @media (max-width:640px){#stats{display:none}main{padding:10px 10px 90px}.daysep{top:96px}}
 </style>
-</head>
-<body>
+</head><body x-data="logApp()" x-init="init()">
 <header>
   <div class="brand"><span class="bars"><i></i><i></i><i></i><i></i></span>mini<span>pipe</span></div>
-  <input id="q" placeholder="Search everything you've logged… ( / )">
-  <select id="range" title="Time range">
-    <option value="3600">Last hour</option>
-    <option value="86400" selected>Today</option>
-    <option value="604800">7 days</option>
-    <option value="2592000">30 days</option>
+  <input id="q" x-model="q" placeholder="Search everything you've logged… ( / )" @input.debounce.300ms="reload()">
+  <select title="Time range" x-model="span" @change="reload()">
+    <option :value="3600">Last hour</option>
+    <option :value="86400">Today</option>
+    <option :value="604800">7 days</option>
+    <option :value="2592000">30 days</option>
   </select>
-  <select id="theme" title="Theme">
+  <select title="Theme" @change="theme($event.target.value)">
     <option value="dark">Dark</option>
     <option value="light">Light</option>
     <option value="nord">Nord</option>
     <option value="solarized">Solarized</option>
     <option value="hc">High contrast</option>
   </select>
-  <button id="pause" title="Stop logging (capture keeps running)">Pause</button>
+  <button @click="togglePause()" :class="{on:paused}" x-text="paused?'Resume':'Pause'"
+          title="Stop logging (capture keeps running)"></button>
   <a class="gear" href="/settings">⚙ Settings</a>
 </header>
 
 <div class="subbar">
-  <span id="chips" style="display:contents"></span>
-  <span id="stats"></span>
-  <button id="copyall" title="Copy every visible entry">Copy all</button>
+  <span style="display:contents">
+    <template x-for="c in chips" :key="c.src">
+      <span class="chip" :class="{off:hidden.includes(c.src)}" @click="toggleSrc(c.src)"
+            :title="'Click to '+(hidden.includes(c.src)?'show':'hide')+' this source'">
+        <span class="dot" :style="{background:srcColor(c.src)}"></span>
+        <span class="lbl" x-text="c.src"></span><span class="n" x-text="c.n"></span>
+      </span>
+    </template>
+  </span>
+  <span x-text="statsText"></span>
+  <button @click="copyAll()" title="Copy every visible entry">Copy all</button>
 </div>
 
-<button id="newpill">↑ new entries</button>
+<button id="newpill" x-show="pending>0" x-text="'↑ '+pending+' new entr'+(pending>1?'ies':'y')"
+        @click="flushPending()"></button>
+
 <main>
-  <div id="list" class="empty">loading…</div>
+  <div id="list" :class="{empty:!shown.length}">
+    <template x-if="!shown.length">
+      <div>
+        <div class="bars"><i></i><i></i><i></i><i></i><i></i></div>
+        <b x-text="err?'minipipe not reachable':(paused?'Paused':'Nothing logged yet')"></b><br>
+        <span style="font-size:12.5px" x-text="err?'retrying every few seconds…':(paused?'Hit Resume when you want to keep recording.':'Talk into your mic, or play something on your PC — minipipe transcribes both.')"></span>
+      </div>
+    </template>
+
+    <template x-if="shown.length">
+      <div>
+        <template x-for="l in liveRows" :key="'live-'+l.src">
+          <div class="card" :class="srcClass(l.src)+' live'">
+            <div class="chead"><span class="dot"></span>
+              <span class="tag" :class="srcClass(l.src)" x-text="l.src"></span>
+              <span class="time">now</span>
+            </div>
+            <div class="txt" x-text="l.text+' …'"></div>
+          </div>
+        </template>
+
+        <template x-for="g in groups" :key="g.day">
+          <div class="daysep" x-text="g.day"></div>
+        </template>
+
+        <template x-for="r in shown" :key="key(r)">
+          <div class="card" :class="srcClass(r.src)" :data-k="key(r)">
+            <div class="chead">
+              <span class="tag" :class="srcClass(r.src)" x-text="r.src"></span>
+              <span class="time" x-text="clock(r.t)"></span>
+              <span class="dur" x-text="durText(r.dur)"></span>
+            </div>
+            <div class="txt" x-html="hl(r.text,q)"></div>
+            <button class="copybtn" @click="copyOne(r,$event)" title="Copy this entry">copy</button>
+            <template x-if="r.url"><audio controls preload="none" :src="r.url"></audio></template>
+          </div>
+        </template>
+      </div>
+    </template>
+  </div>
 </main>
 
 <script>
-const $=s=>document.querySelector(s);
-// --- theme: applied before first paint to avoid a flash ---
-const THEMES=["dark","light","nord","solarized","hc"];
-{
-  let th="dark";
-  try{ th=localStorage.getItem("mp-theme")||"dark"; }catch(e){}
-  document.documentElement.dataset.theme=THEMES.includes(th)?th:"dark";
+function logApp(){
+  return {
+    rows: [], q: '', span: 86400, paused: false, err: false,
+    hidden: [], liveRows: [], pending: 0, copiedAt: 0,
+    lastJson: '', lastFilters: '', timer: null,
+
+    init(){
+      try{ this.hidden = JSON.parse(localStorage.getItem('mp-hidden-src')||'[]'); }catch(e){}
+      let th='dark'; try{ th=localStorage.getItem('mp-theme')||'dark'; }catch(e){}
+      document.documentElement.dataset.theme = ['dark','light','nord','solarized','hc'].includes(th)?th:'dark';
+      addEventListener('keydown', e=>{
+        if(e.key==='/' && document.activeElement!==document.getElementById('q')){
+          e.preventDefault(); document.getElementById('q').focus();
+        }
+      });
+      addEventListener('scroll', ()=>{ if(scrollY<140 && this.pending) this.flushPending(); });
+      this.reload();
+      this.timer = setInterval(()=>this.load(), 8000);
+      setInterval(()=>this.live(), 2000);
+    },
+
+    key(r){ return r.t+'|'+r.src+'|'+r.text.length; },
+    srcColor(s){ return ({mic:'var(--mic)',system:'var(--sys)',file:'var(--file)'})[s]||'var(--acc)'; },
+    srcClass(s){ return (s==='mic'||s==='system'||s==='file')?s:'system'; },
+    durText(d){ return d>=60 ? Math.floor(d/60)+'m '+Math.round(d%60)+'s' : d.toFixed(1)+'s'; },
+    clock(t){ return new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}); },
+
+    dayLabel(t){
+      const d=new Date(t*1000), now=new Date();
+      const day=x=>x.getFullYear()+'-'+x.getMonth()+'-'+x.getDate();
+      const y=new Date(now); y.setDate(y.getDate()-1);
+      if(day(d)===day(now)) return 'Today';
+      if(day(d)===day(y)) return 'Yesterday';
+      return d.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric',
+        year:d.getFullYear()!==now.getFullYear()?'numeric':undefined});
+    },
+
+    hl(s,q){
+      if(!q) return this.esc(s);
+      const i=s.toLowerCase().indexOf(q.toLowerCase());
+      if(i<0) return this.esc(s);
+      return this.esc(s.slice(0,i))+'<mark>'+this.esc(s.slice(i,i+q.length))+'</mark>'+this.esc(s.slice(i+q.length));
+    },
+    esc(s){ return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); },
+
+    get shown(){ return this.rows.filter(r=>!this.hidden.includes(r.src)); },
+    get chips(){
+      const c={}; for(const r of this.rows) c[r.src]=(c[r.src]||0)+1;
+      return Object.keys(c).sort((a,b)=>a==='mic'?-1:b==='mic'?1:c[b]-c[a]).map(s=>({src:s,n:c[s]}));
+    },
+    get statsText(){
+      const rows=this.shown, secs=rows.reduce((a,r)=>a+r.dur,0);
+      const words=rows.reduce((a,r)=>a+r.text.split(/\s+/).filter(Boolean).length,0);
+      const h=Math.floor(secs/3600), m=Math.round(secs%3600/60);
+      const base=`${rows.length} ${rows.length===1?'entry':'entries'} · ${h?h+'h ':''}${m}m · ${words.toLocaleString()} words`;
+      return base + (this.q?' · searching all history':'');
+    },
+    // day separators computed once per render rather than per card
+    get groups(){
+      const out=[], seen=new Set();
+      for(const r of this.shown){ const d=this.dayLabel(r.t); if(!seen.has(d)){ seen.add(d); out.push({day:d}); } }
+      return out;
+    },
+
+    async load(){
+      const since = this.q ? 0 : Math.floor(Date.now()/1000)-this.span;
+      let rows;
+      try{
+        const r = await fetch('/api/log?q='+encodeURIComponent(this.q)+'&since='+since+'&limit=1000');
+        rows = await r.json(); this.err=false;
+      }catch(e){ this.err=true; return; }
+      const json=JSON.stringify(rows), filters=this.span+'|'+this.q;
+      if(json===this.lastJson && filters===this.lastFilters) return;
+      const changedFilters = filters!==this.lastFilters;
+      // scrolled down and merely appending: don't yank the view, offer a pill instead
+      if(!changedFilters && scrollY>140){
+        const known=new Set(this.rows.map(x=>this.key(x)));
+        const n=rows.filter(r=>!known.has(this.key(r))).length;
+        if(n>0){ this.pending=n; return; }
+      }
+      this.rows=rows; this.pending=0; this.lastJson=json; this.lastFilters=filters;
+    },
+    reload(){ this.lastJson=''; this.lastFilters=''; this.load(); },
+    flushPending(){ this.pending=0; this.lastJson=''; this.load(); },
+
+    async live(){
+      try{
+        const l=await (await fetch('/api/live')).json();
+        this.liveRows=[['mic',l.mic],['system',l.system],['file',l.file]]
+          .filter(([s,v])=>v&&v.text&&v.text.trim())
+          .map(([s,v])=>({src:v.src||s,text:v.text}));
+      }catch(e){}
+    },
+
+    toggleSrc(s){
+      const i=this.hidden.indexOf(s);
+      if(i<0) this.hidden.push(s); else this.hidden.splice(i,1);
+      try{ localStorage.setItem('mp-hidden-src',JSON.stringify(this.hidden)); }catch(e){}
+    },
+
+    async copyText(t){
+      if(navigator.clipboard&&navigator.clipboard.writeText) return navigator.clipboard.writeText(t);
+      const ta=document.createElement('textarea'); ta.value=t; document.body.appendChild(ta); ta.select();
+      try{ document.execCommand('copy'); }catch(e){} ta.remove();
+    },
+    copyOne(r,ev){
+      this.copyText(r.text);
+      const b=ev.currentTarget, o=b.textContent; b.textContent='copied ✓';
+      setTimeout(()=>b.textContent=o,1200);
+    },
+    async copyAll(){
+      await this.copyText(this.shown.map(r=>`${this.clock(r.t)} [${r.src}] ${r.text}`).join('\n'));
+    },
+
+    async togglePause(){
+      this.paused=!this.paused;
+      await fetch('/api/pause?on='+(this.paused?1:0));
+      this.lastJson=''; this.load();
+    },
+    theme(t){
+      document.documentElement.dataset.theme=t;
+      try{ localStorage.setItem('mp-theme',t); }catch(_){}
+    },
+  };
 }
-const SRC_COLOR={mic:"var(--mic)",system:"var(--sys)",file:"var(--file)"};
-const srcColor=s=>SRC_COLOR[s]||"var(--acc)";
-const srcClass=s=>(s==="mic"||s==="system"||s==="file")?s:"system";
-
-let timer=null, paused=false, lastJson='', lastRows=[], lastFilters='';
-let hidden=new Set();
-try{ hidden=new Set(JSON.parse(localStorage.getItem("mp-hidden-src")||"[]")); }catch(e){}
-
-function esc(s){return s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
-function attr(s){return esc(s).replace(/"/g,'&quot;')}
-function hl(s,q){ if(!q) return esc(s); const i=s.toLowerCase().indexOf(q.toLowerCase()); if(i<0) return esc(s);
-  return esc(s.slice(0,i))+'<mark>'+esc(s.slice(i,i+q.length))+'</mark>'+esc(s.slice(i+q.length)); }
-function clock(t){return new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})}
-function dayLabel(t){
-  const d=new Date(t*1000), now=new Date();
-  const day=x=>x.getFullYear()+'-'+x.getMonth()+'-'+x.getDate();
-  const y=new Date(now); y.setDate(y.getDate()-1);
-  if(day(d)===day(now)) return 'Today';
-  if(day(d)===day(y)) return 'Yesterday';
-  return d.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric',year:d.getFullYear()!==now.getFullYear()?'numeric':undefined});
-}
-function key(r){ return r.t+'|'+r.src+'|'+r.text.length; }
-
-function copyText(s){
-  if(navigator.clipboard&&navigator.clipboard.writeText) return navigator.clipboard.writeText(s);
-  const ta=document.createElement('textarea'); ta.value=s; document.body.appendChild(ta); ta.select();
-  try{ document.execCommand('copy'); }catch(e){} ta.remove(); return Promise.resolve();
-}
-
-function card(r,q,live){
-  const dur=r.dur>=60?Math.floor(r.dur/60)+'m '+Math.round(r.dur%60)+'s':r.dur.toFixed(1)+'s';
-  const cls=srcClass(r.src);
-  return `<div class="card ${cls}${live?' live':''}" data-k="${key(r)}">
-    <div class="chead">${live?'<span class="dot"></span>':''}
-      <span class="tag ${cls}">${esc(r.src)}</span>
-      <span class="time">${live?'now':clock(r.t)}</span>
-      ${live?'':`<span class="dur">${dur}</span>`}
-    </div>
-    <div class="txt">${hl(r.text,q)}${live?' …':''}</div>
-    ${live?'':`<button class="copybtn" data-copy="${attr(r.text)}" title="Copy this entry">copy</button>`}
-    ${r.url?`<audio controls preload="none" src="${r.url}"></audio>`:''}
-  </div>`;
-}
-
-function stats(rows){
-  const secs=rows.reduce((a,r)=>a+r.dur,0);
-  const words=rows.reduce((a,r)=>a+r.text.split(/\s+/).filter(Boolean).length,0);
-  const h=Math.floor(secs/3600), m=Math.round(secs%3600/60);
-  return `${rows.length} ${rows.length===1?'entry':'entries'} · ${h?h+'h ':''}${m}m · ${words.toLocaleString()} words`;
-}
-
-function renderChips(all){
-  const counts={};
-  for(const r of all) counts[r.src]=(counts[r.src]||0)+1;
-  const srcs=Object.keys(counts).sort((a,b)=>a==='mic'?-1:b==='mic'?1:counts[b]-counts[a]);
-  $('#chips').innerHTML=srcs.map(s=>
-    `<span class="chip${hidden.has(s)?' off':''}" data-src="${attr(s)}" title="Click to ${hidden.has(s)?'show':'hide'} this source">
-      <span class="dot" style="background:${srcColor(s)}"></span><span class="lbl">${esc(s)}</span><span class="n">${counts[s]}</span>
-    </span>`).join('');
-  $('#chips').querySelectorAll('.chip').forEach(c=>c.onclick=()=>{
-    const s=c.dataset.src;
-    if(hidden.has(s)) hidden.delete(s); else hidden.add(s);
-    try{ localStorage.setItem("mp-hidden-src",JSON.stringify([...hidden])); }catch(e){}
-    renderChips(all); renderRows(filtered(all),$('#q').value.trim());
-  });
-}
-function filtered(all){ return all.filter(r=>!hidden.has(r.src)); }
-
-function renderRows(rows,q){
-  const list=$('#list');
-  if(!rows.length){ list.className='empty';
-    list.innerHTML=`<div class="bars"><i></i><i></i><i></i><i></i><i></i></div>
-      <b>${paused?'Paused':'Nothing logged yet'}</b><br>
-      <span style="font-size:12.5px">${paused?'Hit Resume when you want to keep recording.'
-        :'Talk into your mic, or play something on your PC — minipipe transcribes both.'}</span>`;
-    return; }
-  list.className='';
-  let html='', lastDay='';
-  for(const r of rows){
-    const dl=dayLabel(r.t);
-    if(dl!==lastDay){ html+=`<div class="daysep">${dl}</div>`; lastDay=dl; }
-    html+=card(r,q,false);
-  }
-  list.innerHTML=html;
-  list.querySelectorAll('.copybtn').forEach(b=>b.onclick=()=>copyText(b.dataset.copy).then(()=>{
-    b.textContent='copied ✓'; setTimeout(()=>b.textContent='copy',1200);
-  }));
-}
-
-async function load(){
-  const q=$('#q').value.trim(), span=+$('#range').value, src=$('#src')?$('#src').value:'';
-  // a search looks through everything minipipe has ever logged, not just the selected range
-  const since=q?0:Math.floor(Date.now()/1000)-span;
-  let rows;
-  const ac=new AbortController(); const to=setTimeout(()=>ac.abort(),10000);
-  try{ const r=await fetch('/api/log?q='+encodeURIComponent(q)+'&since='+since+'&limit=1000',{signal:ac.signal}); rows=await r.json(); }
-  catch(e){ $('#list').className='empty';
-    $('#list').innerHTML='<b>minipipe not reachable</b><br><span style="font-size:12.5px">retrying every few seconds…</span>'; return; }
-  finally{ clearTimeout(to); }
-  $('#stats').textContent=stats(filtered(rows))+(q?' · searching all history':'');
-  const json=JSON.stringify(rows), filters=span+'|'+q;
-  renderChips(rows);
-  if(json===lastJson && filters===lastFilters) return;   // nothing changed — leave the view alone
-  lastRows=rows; lastJson=json; lastFilters=filters;
-  const nearTop=scrollY<140, filtersChanged=filters!==lastFilters;
-  if(!nearTop && !filtersChanged){
-    const n=rows.filter(r=>!lastRendered.has(key(r))).length;
-    if(n>0){ const p=$('#newpill'); p.textContent='↑ '+n+' new entr'+(n>1?'ies':'y'); p.style.display='block'; pendingRender=true; }
-    return;
-  }
-  renderRows(filtered(rows),q);
-  pendingRender=false;
-  $('#newpill').style.display='none';
-}
-let lastRendered=new Set(), pendingRender=false;
-const _renderRows=renderRows;
-renderRows=function(rows,q){ _renderRows(rows,q); lastRendered=new Set(rows.map(key)); };
-
-// live partial transcripts: pinned at the very top — with a newest-first feed, "now" is where you read
-async function live(){
-  try{
-    const l=await (await fetch('/api/live')).json();
-    const rows=[['mic',l.mic],['system',l.system],['file',l.file]].filter(([s,v])=>v&&v.text&&v.text.trim());
-    const list=$('#list');
-    list.querySelectorAll('.card.live').forEach(e=>e.remove());
-    if(!rows.length) return;
-    list.insertAdjacentHTML('afterbegin',rows.map(([s,v])=>card({t:0,src:v.src||s,text:v.text,dur:0,url:null},'',true)).join(''));
-  }catch(e){}
-}
-
-$('#newpill').onclick=()=>{ scrollTo({top:0,behavior:'smooth'}); renderRows(filtered(lastRows),$('#q').value.trim()); pendingRender=false; $('#newpill').style.display='none'; };
-function restart(){ clearInterval(timer); load(); timer=setInterval(load,8000); }
-$('#range').onchange=restart;
-let qt=null; $('#q').oninput=()=>{clearTimeout(qt);qt=setTimeout(restart,300)};
-addEventListener('keydown',e=>{ if(e.key==='/'&&document.activeElement!==$('#q')){e.preventDefault();$('#q').focus();} });
-addEventListener('scroll',()=>{
-  if(scrollY<140 && pendingRender){ renderRows(filtered(lastRows),$('#q').value.trim()); pendingRender=false; $('#newpill').style.display='none'; }
-});
-$('#copyall').onclick=()=>{
-  const rows=filtered(lastRows);
-  const txt=rows.map(r=>`${clock(r.t)} [${r.src}] ${r.text}`).join('\n');
-  copyText(txt).then(()=>toastBtn($('#copyall'),'copied ✓'));
-};
-function toastBtn(b,msg){ const o=b.textContent; b.textContent=msg; setTimeout(()=>b.textContent=o,1200); }
-
-// --- theme picker ---
-$('#theme').value=document.documentElement.dataset.theme;
-$('#theme').onchange=e=>{
-  document.documentElement.dataset.theme=e.target.value;
-  try{ localStorage.setItem("mp-theme",e.target.value); }catch(_){}
-};
-
-// --- pause ---
-$('#pause').onclick=async()=>{
-  paused=!paused;
-  await fetch('/api/pause?on='+(paused?1:0));
-  $('#pause').textContent=paused?'Resume':'Pause';
-  $('#pause').classList.toggle('on',paused);
-  lastJson=''; load();
-};
-
-restart();
-setInterval(live,2000);
 </script>
+<script src="/alpine.js"></script>
 </body>
 </html>

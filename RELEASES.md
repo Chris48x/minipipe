@@ -18,6 +18,45 @@ system audio.
 
 ---
 
+## v2.10 — untested
+
+**Status: Built.** `cargo test --release` 3/3, Windows GUI + console exes cross-compiled with the
+shipping flags. Never run on Windows. Both pages have been driven headlessly in jsdom, which is not
+a browser and catches far less than a real one would.
+
+**Background mode.** Settings gained `bg` and `bg_threads` (default 2). When on, the effective
+beam/live/thread values are derived by `eff_beam()`/`eff_live()`/`eff_threads()` instead of the
+configured ones. Your own `beam`, `live` and `threads` are left untouched in settings.json, so
+turning the toggle off restores exactly what you had.
+
+This fixes the CPU spike. `threads: 0` means "use every core" — your machine reported 16 — and
+`Models::set_threads` builds one global pool, so a batch of finished segments would burst across all
+16 at once. Background mode caps that at 2. Decoding is cheap (3.6% of a single core across 192
+minutes of audio), so the cap costs essentially nothing in latency. Toggling the setting re-applies
+the thread pool immediately, no restart.
+
+The accuracy cost of the lower beam is **unmeasured**. Segments transcribe fine at beam 1 in your
+log, but that is not the same as "identical". No number is quoted here on purpose.
+
+**UI moved to Alpine.js 3.17.6**, vendored at `web/alpine.min.js` (sha512 verified against the npm
+registry; 0 OSV advisories for alpinejs itself). Served from `/alpine.js`, baked in with
+`include_bytes!`, so the UI works with no network.
+
+The log page now renders entries with `x-for` keyed on `t|src|text.length`, so an 8-second poll
+patches individual cards instead of rebuilding up to 1000 of them and re-binding every copy button.
+One thing that was wrong and is now right: `x-data` sat on `<header>` while the list lived in
+`<main>`, outside that scope — nothing rendered. It is on `<body>` now.
+
+The level meters deliberately stay outside Alpine. They update 4×/s; putting them in would
+re-render the whole tree that often, so they are written straight to `style.width` on a plain
+`setInterval`.
+
+**Not confirmed:** Alpine rendering in a real browser, the thread cap actually bounding a burst on
+your machine, and French (`fr-de`) decoding, which still loads and activates but has never been
+seen to transcribe.
+
+---
+
 ## v2.9 — background mode, device pickers removed
 
 **Status: Ran on Windows (Chris, 2027-01-01). Details of what he observed are not recorded here yet —

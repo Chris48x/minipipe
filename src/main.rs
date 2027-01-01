@@ -25,6 +25,7 @@ const ASR_MODEL: &[u8] = include_bytes!("../models/en-ru-uk.tzf");
 const VAD_MODEL: &[u8] = include_bytes!("../models/silero_vad.onnx");
 const UI: &str = include_str!("../web/index.html");
 const SETTINGS_UI: &str = include_str!("../web/settings.html");
+const ALPINE: &str = include_str!("../web/alpine.min.js");
 
 const PREROLL: usize = 3200;      // 200 ms kept before speech onset
 const MIN_SEG_S: f32 = 1.2;       // minimum segment buffer (s) — blips and half-words never get a decode
@@ -246,6 +247,11 @@ pub fn speed_x() -> f32 { f32::from_bits(SPEED_X.load(Ordering::Relaxed)) }
 /// came from — 2.8× and 1.9× realtime on a machine that otherwise does 40–100×.
 static WORKER_BUSY: AtomicBool = AtomicBool::new(false);
 
+/// Cores on this machine, cached so the settings handler can recompute the decode thread count
+/// when background mode is toggled (the pool is built when the model loads).
+static CORES: AtomicU32 = AtomicU32::new(0);
+pub fn cores() -> usize { let c = CORES.load(Ordering::Relaxed); if c == 0 { 4 } else { c as usize } }
+
 fn main() {
     // ureq is built with `rustls-no-provider` so the tree stays on ring instead of aws-lc-rs (which
     // would want cmake/nasm for a static Windows build). That means picking the provider by hand.
@@ -315,9 +321,11 @@ fn main() {
             return;
         }
     };
-    // use the machine, not a hardcoded 4; settings.threads (0 = auto) overrides
-    let threads = if conf.threads > 0 { conf.threads as usize }
-        else { std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) };
+    // use the machine, not a hardcoded 4; settings.threads (0 = auto) overrides. Background mode
+    // caps it instead (see Settings::eff_threads) so a finished segment doesn't wake every core.
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    CORES.store(cores as u32, Ordering::Relaxed);
+    let threads = conf.eff_threads(cores);
     let paused = Arc::new(AtomicBool::new(false));
     let store = Arc::new(store::Store::new(data.join("data")).expect("data dir"));
 
@@ -402,7 +410,7 @@ fn main() {
         });
     }
 
-    web::serve(Arc::new(WebCtx { store, set, paused, models, live, data: data.clone(), started: Instant::now() }), UI, SETTINGS_UI, listener, count);
+    web::serve(Arc::new(WebCtx { store, set, paused, models, live, data: data.clone(), started: Instant::now() }), UI, SETTINGS_UI, ALPINE, listener, count);
 }
 
 /// One capture source, watched every second: start/stop on the mic/system toggle,
@@ -672,6 +680,14 @@ mod tests {
         let s2 = settings::Settings { bg: true, beam: 8, live: true, ..Default::default() };
         assert_eq!(s2.eff_beam(), 1, "bg must win over beam 8");
         assert!(!s2.eff_live(), "bg must win over live");
+        // background mode must not use every core: that is what caused the 20–40% CPU spikes.
+        let cores = 16;
+        assert_eq!(settings::Settings { bg: true, ..Default::default() }.eff_threads(cores), 2);
+        assert_eq!(settings::Settings { bg: false, threads: 0, ..Default::default() }.eff_threads(cores), cores,
+            "threads 0 still means all cores when bg is off");
+        assert_eq!(settings::Settings { bg: false, threads: 8, ..Default::default() }.eff_threads(cores), 8);
+        assert_eq!(settings::Settings { bg: true, bg_threads: 64, ..Default::default() }.eff_threads(4), 4,
+            "never ask for more threads than the machine has");
     }
 
     #[test]

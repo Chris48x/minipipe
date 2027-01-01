@@ -29,17 +29,17 @@ pub struct WebCtx {
     pub started: Instant,
 }
 
-pub fn serve(ctx: Arc<WebCtx>, ui: &'static str, settings_ui: &'static str, listener: std::net::TcpListener, status: Arc<AtomicUsize>) {
+pub fn serve(ctx: Arc<WebCtx>, ui: &'static str, settings_ui: &'static str, alpine: &'static str, listener: std::net::TcpListener, status: Arc<AtomicUsize>) {
     crate::logln!("web: http://127.0.0.1:{}", listener.local_addr().map(|a| a.port()).unwrap_or(0));
     for s in listener.incoming() {
         let Ok(mut s) = s else { continue };
         let ctx = ctx.clone();
         let status = status.clone();
-        std::thread::spawn(move || { let _ = handle(&mut s, &ctx, ui, settings_ui, &status); });
+        std::thread::spawn(move || { let _ = handle(&mut s, &ctx, ui, settings_ui, alpine, &status); });
     }
 }
 
-fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui: &str, status: &Arc<AtomicUsize>) -> std::io::Result<()> {
+fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui: &str, alpine: &str, status: &Arc<AtomicUsize>) -> std::io::Result<()> {
     let mut buf = Vec::with_capacity(8192);
     let mut tmp = [0u8; 8192];
     let req = loop {
@@ -61,6 +61,10 @@ fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui:
 
     if path == "/" || path == "/index.html" {
         return resp(s, "text/html; charset=utf-8", ui.as_bytes());
+    }
+    if path == "/alpine.js" {
+        // vendored Alpine 3.17.6, baked in with include_bytes — no CDN, so the UI works offline
+        return resp(s, "text/javascript; charset=utf-8", alpine.as_bytes());
     }
     if path == "/settings" {
         return resp(s, "text/html; charset=utf-8", settings_ui.as_bytes());
@@ -94,7 +98,20 @@ fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui:
         if method == "POST" {
             let body = read_body(s, &req);
             let obj = crate::store::parse_object(&String::from_utf8_lossy(&body));
+            let prev_bg = ctx.set.get().bg;
             let s2 = ctx.set.set(&obj);
+            // The decoder thread pool is built when the model loads, so changing background mode
+            // has to rebuild it — otherwise the toggle would only take effect after a restart,
+            // and background mode would keep bursting across every core.
+            if s2.bg != prev_bg {
+                let want = s2.eff_threads(crate::cores());
+                let mdir = crate::models::dir(&ctx.data);
+                let cur = ctx.set.get().model.clone();
+                match crate::models::load(&mdir, &cur, crate::VAD_MODEL, crate::ASR_MODEL, want) {
+                    Ok(m) => { ctx.models.swap(m); crate::logln!("decoder threads now {want} (background mode {})", if s2.bg { "on" } else { "off" }); },
+                    Err(e) => crate::logln!("decoder thread change failed: {e}"),
+                }
+            }
             crate::logln!("settings: {}", s2.json());
             return resp(s, "application/json", s2.json().as_bytes());
         }
