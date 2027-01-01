@@ -73,32 +73,38 @@
       </div>
     </template>
 
-    <!-- live partials first, newest thought on top -->
-    <template x-for="l in liveRows" :key="'live-' + l.src">
-      <div class="card live" :class="srcClass(l.src)">
-        <div class="chead">
-          <span class="pulse"></span>
-          <span class="tag" :class="srcClass(l.src)" x-text="l.src"></span>
-          <span class="time">now</span>
-        </div>
-        <div class="txt" x-text="l.text + ' …'"></div>
-      </div>
-    </template>
-
+    <!-- One block per day: the label sits directly above its own entries.
+         Rendering all labels then all cards puts TODAY/YESTERDAY stacked with
+         nothing between them, which is what the old markup did. -->
     <template x-if="shown.length">
       <div class="contents">
-        <template x-for="g in groups" :key="g"><div class="daysep" x-text="g"></div></template>
-
-        <template x-for="r in shown" :key="key(r)">
-          <div class="card" :class="srcClass(r.src)">
-            <div class="chead">
-              <span class="tag" :class="srcClass(r.src)" x-text="r.src"></span>
-              <span class="time" x-text="clock(r.t)"></span>
-              <span class="dur" x-text="durText(r.dur)"></span>
-            </div>
-            <div class="txt" x-html="hl(r.text, q)"></div>
-            <button class="copybtn" @click="copyOne(r)" title="Copy this entry">copy</button>
-            <template x-if="r.url"><audio controls preload="none" :src="r.url"></audio></template>
+        <template x-for="g in days" :key="g.label">
+          <div class="contents">
+            <div class="daysep" :class="{unsticky: g.liveOnly}" x-text="g.label"></div>
+            <!-- a live partial belongs to today, so it goes inside that group
+                 rather than floating above every separator -->
+            <template x-for="l in g.live" :key="'live-' + l.src">
+              <div class="card live" :class="srcClass(l.src)">
+                <div class="chead">
+                  <span class="pulse"></span>
+                  <span class="tag" :class="srcClass(l.src)" x-text="l.src"></span>
+                  <span class="time">now</span>
+                </div>
+                <div class="txt" x-text="l.text + ' …'"></div>
+              </div>
+            </template>
+            <template x-for="r in g.rows" :key="key(r)">
+              <div class="card" :class="srcClass(r.src)">
+                <div class="chead">
+                  <span class="tag" :class="srcClass(r.src)" x-text="r.src"></span>
+                  <span class="time" x-text="clock(r.t)"></span>
+                  <span class="dur" x-text="durText(r.dur)"></span>
+                </div>
+                <div class="txt" x-html="hl(r.text, q)"></div>
+                <button class="copybtn" @click="copyOne(r)" title="Copy this entry">copy</button>
+                <template x-if="r.url"><audio controls preload="none" :src="r.url"></audio></template>
+              </div>
+            </template>
           </div>
         </template>
       </div>

@@ -194,11 +194,29 @@ button.on{border-color:var(--mic);color:var(--mic)}
    Hidden entirely when the scene is off, so there's no cost in the default case. */
 #scene{position:fixed;inset:0;z-index:0;display:none;pointer-events:none}
 .appbar,.wrap,.toast,.newpill{position:relative;z-index:1}
-/* scenes are busy by nature; lift the panels slightly so text keeps its contrast */
-[data-scene="matrix"] .card,[data-scene="matrix"] section.panel{background:color-mix(in srgb,var(--bg) 88%,transparent)}
-[data-scene="sunset"] .card,[data-scene="sunset"] section.panel{background:color-mix(in srgb,var(--bg) 82%,transparent)}
-[data-scene="aurora"] .card,[data-scene="aurora"] section.panel{background:color-mix(in srgb,var(--bg) 86%,transparent)}
-[data-scene="embers"] .card,[data-scene="embers"] section.panel{background:color-mix(in srgb,var(--bg) 92%,transparent)}
+/* Scenes are busy, so panels get near-opaque glass rather than the old flat
+   translucency — that just let the artwork smear straight through the text.
+   The canvas is also dimmed and blurred behind them, which is what makes the
+   whole thing read as depth instead of a screensaver behind paper. */
+#scene{filter:saturate(1.05) brightness(.92)}
+[data-scene]:not([data-scene="off"]) .card,
+[data-scene]:not([data-scene="off"]) section.panel{
+  background:color-mix(in srgb, var(--card) 90%, transparent);
+  backdrop-filter:blur(10px) saturate(1.1);
+  -webkit-backdrop-filter:blur(10px) saturate(1.1);
+  border-color:color-mix(in srgb, var(--fg) 8%, transparent);
+}
+[data-scene]:not([data-scene="off"]) .appbar{
+  background:color-mix(in srgb, var(--bg) 70%, transparent);
+}
+[data-scene]:not([data-scene="off"]) .daysep{
+  background:color-mix(in srgb, var(--bg) 76%, transparent);
+}
+/* HC has no blur budget */
+[data-theme="hc"][data-scene]:not([data-scene="off"]) .card,
+[data-theme="hc"][data-scene]:not([data-scene="off"]) section.panel{
+  backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--card);
+}
 
 /* ---------- app bar ---------- */
 .appbar{
@@ -228,7 +246,9 @@ button.on{border-color:var(--mic);color:var(--mic)}
 .search input:focus + .ico + kbd{opacity:0}
 
 /* ---------- layout ---------- */
-.wrap{max-width:920px;margin:0 auto;padding:0 20px}
+/* Fluid measure: it was a fixed 920px, which on a 1920px screen left a third of the
+   window empty. Scales with the viewport but stays readable on ultrawides. */
+.wrap{width:100%;max-width:clamp(920px, 86vw, 1680px);margin:0 auto;padding:0 clamp(16px, 2.2vw, 40px)}
 main.wrap{padding-bottom:96px}
 
 /* ---------- chips ---------- */
@@ -255,13 +275,15 @@ main.wrap{padding-bottom:96px}
 }
 .daysep::before,.daysep::after{content:"";flex:1;height:1px;background:var(--line-soft)}
 .daysep{animation:fade-in var(--dur-slow) var(--ease-out) backwards}
+/* the synthetic "Now" group has no real date, so don't stick it */
+.daysep.unsticky{position:static}
 @keyframes fade-in{from{opacity:0}to{opacity:1}}
 
 /* ---------- cards ---------- */
-.feed{display:flex;flex-direction:column;gap:9px;padding-top:6px}
+.feed{display:flex;flex-direction:column;gap:7px;padding-top:6px}
 .card{
   position:relative;background:var(--card);border:1px solid var(--line-soft);
-  border-radius:var(--radius);padding:13px 16px 14px;box-shadow:var(--shadow);
+  border-radius:var(--radius);padding:10px 16px 11px;box-shadow:var(--shadow);
   transition:border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease),
              transform var(--dur) var(--ease-out),background-color var(--dur) var(--ease);
   animation:card-in var(--dur-slow) var(--ease-out) backwards;
@@ -293,10 +315,10 @@ main.wrap{padding-bottom:96px}
 .feed > :nth-child(11){animation-delay:250ms}
 .feed > :nth-child(12){animation-delay:275ms}
 
-.chead{display:flex;align-items:center;gap:9px;margin-bottom:6px;flex-wrap:wrap}
+.chead{display:flex;align-items:center;gap:8px;margin-bottom:3px;flex-wrap:wrap}
 .tag{
-  font-size:10px;font-weight:700;padding:2px 9px;border-radius:var(--radius-pill);
-  border:1px solid;letter-spacing:.08em;text-transform:uppercase;
+  font-size:9.5px;font-weight:700;padding:1px 8px;border-radius:var(--radius-pill);
+  border:1px solid;letter-spacing:.09em;text-transform:uppercase;
 }
 .tag.mic{color:var(--mic);border-color:color-mix(in srgb,var(--mic) 38%,transparent);background:color-mix(in srgb,var(--mic) 10%,transparent)}
 .tag.system{color:var(--sys);border-color:color-mix(in srgb,var(--sys) 38%,transparent);background:color-mix(in srgb,var(--sys) 10%,transparent)}

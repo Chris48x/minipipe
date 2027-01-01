@@ -7,10 +7,14 @@ const css=readFileSync(B+'app.css','utf8'), js=readFileSync(B+'app.js','utf8'),
       alp=readFileSync(B+'alpine.min.js','utf8'), thj=readFileSync(B+'theme.js','utf8'),
       scj=readFileSync(B+'scenes.js','utf8');
 
+// two days apart, so the day-group interleaving is genuinely exercised
+const dayMs=86400*1000, now=Date.now();
+const todayTs=Math.floor((now-60*60*1000)/1000);          // an hour ago
+const yesterdayTs=Math.floor((now-dayMs-3*3600*1000)/1000);
 const ROWS=[
- {t:1767250000,src:'mic',text:'hello from the mic',dur:3.2,url:''},
- {t:1767249000,src:'mic',text:'second mic entry',dur:2.1,url:''},
- {t:1767248000,src:'system',text:'something playing in system',dur:12.4,url:'/audio/x.wav'},
+ {t:todayTs,src:'mic',text:'hello from the mic',dur:3.2,url:''},
+ {t:todayTs-120,src:'mic',text:'second mic entry',dur:2.1,url:''},
+ {t:yesterdayTs,src:'system',text:'something playing in system',dur:12.4,url:'/audio/x.wav'},
 ];
 const SETTINGS={mic:true,system:true,lang:'en',bg:false,bg_threads:2,beam:4,live:true,threads:0,
  music_skip:false,trail_ms:800,max_s:60,audio:false,days:1,port:8421,browser:true,autostart:false,model:''};
@@ -42,6 +46,23 @@ let d=w.document;
 console.log('LOG PAGE');
 ok(d.querySelectorAll('.card').length===4,'4 cards (3 rows + 1 live)','got '+d.querySelectorAll('.card').length);
 ok(d.querySelectorAll('.daysep').length>=1,'day separators render');
+/* The old markup rendered every label first, then every card — TODAY and YESTERDAY
+   ended up stacked with nothing between them. Assert the interleaving instead. */
+const seps=[...d.querySelectorAll('.daysep')].map(e=>e.textContent.trim());
+const cards=[...d.querySelectorAll('.card')];
+ok(seps.length>=2,'multiple day groups present',seps.join(' + '));
+ok(seps[0]==='Today'&&/Yesterday/.test(seps[1]||''),'groups are Today then Yesterday',seps.join(' + '));
+const firstCardBeforeSecondSep = cards[0].compareDocumentPosition(d.querySelectorAll('.daysep')[1]) & w.Node.DOCUMENT_POSITION_FOLLOWING;
+ok(!!firstCardBeforeSecondSep,'cards sit between their own labels, not after all labels');
+// no two separators adjacent with no card between them
+let adjacent=true;
+const kids=[...d.querySelector('.feed').children];
+for(let i=1;i<kids.length;i++){
+  if(kids[i].classList.contains('daysep')&&kids[i-1].classList.contains('daysep')) adjacent=false;
+}
+ok(adjacent,'no two day labels stacked back to back');
+// live partial belongs inside a day group, not floating above them
+ok(d.querySelector('.daysep')?.parentElement?.contains(d.querySelector('.card.live')) ?? true,'live card is inside the feed');
 ok([...d.querySelectorAll('.chip .lbl')].map(e=>e.textContent).join(',')==='mic,system','chips from data');
 ok(/3 entries/.test(d.querySelector('.stats').textContent),'stats text',d.querySelector('.stats').textContent);
 ok(d.querySelectorAll('audio').length===1,'audio element for url row');
@@ -61,6 +82,10 @@ for(const t of ['tokyo','rosepine','gruvbox','ayu','light','nord','solarized','h
 ok(!/style="flex|style="width|style="margin-left|style="padding-top/.test(d.body.innerHTML),'no layout inline styles');
 ok(d.querySelectorAll('a.plain').length>=1,'a.plain used for the settings link');
 ok(/\.card\.error/.test(css),'error card is a class, not an inline border');
+ok(/\.wrap\{[^}]*clamp\(/.test(css),'page width scales with the viewport, not a fixed 920px');
+ok(!/max-width:920px/.test(css),'no leftover fixed 920px measure');
+ok(/backdrop-filter:blur\(10px\)/.test(css),'scene panels use glass, not flat translucency');
+ok(/#scene\{filter:saturate/.test(css),'canvas is dimmed behind the content');
 
 // every palette must define system audio in a non-yellow hue
 const sysColors=[...css.matchAll(/--sys:(#[0-9a-f]{6})/gi)].map(m=>m[1].toLowerCase());

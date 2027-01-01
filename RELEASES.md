@@ -69,6 +69,23 @@ The level meters deliberately stay outside Alpine. They update 4×/s; putting th
 re-render the whole tree that often, so they are written straight to `style.width` on a plain
 `setInterval`.
 
+**Day grouping bug (found from Chris's screenshot).** The feed rendered every day label first and
+then every card, so TODAY and YESTERDAY appeared stacked with nothing between them and all the
+entries sat below both. Entries are now grouped per day, each label directly above its own cards.
+Live partials are attached to the "Today" group rather than floating above every separator — with a
+narrow range like "Last hour" and nothing finished yet, they used to strand themselves in between.
+Two further bugs surfaced while fixing it: the group `:key` still pointed at the old `g.day`
+property, so every group keyed as `undefined` and Alpine dropped all but one; and the sticky flag
+tested `!g.live`, which is always false for an array.
+
+**Layout.** The page was a fixed 920px measure — on a 1920px screen that left roughly a third of the
+window empty. It's now `clamp(920px, 86vw, 1680px)` with fluid padding.
+
+**Scenes.** The sunset's sun was a huge grey disc that read as a stain behind the text; it's smaller,
+lower, with a proper gradient falloff and a reflection column. Panels no longer use flat translucency
+(which just let the artwork smear through the words) — they're near-opaque glass with a blur, and the
+canvas behind is dimmed. Cards are also tighter: less padding, smaller tag pills.
+
 **Polish pass.** System audio was gold in all eight themes; it's now each palette's own orange or
 coral (Tokyo `#ff9e6b`, Gruvbox `#fe8019`, Solarized `#cb4b16`, Nord `#d08770`, …), and the search
 highlight derives from `--acc` via `color-mix()` instead of being a stray gold everywhere. Motion is
@@ -76,7 +93,7 @@ real now: staggered card entrance (capped at twelve so a 1000-card list doesn't 
 settle), lift-on-hover, springy chip press, animated toast, and `prefers-reduced-motion` respected
 throughout. The 19 one-off inline `style=` attributes are gone, replaced by layout utilities.
 
-**Verification of the UI** is jsdom, not a browser: 47 assertions across both pages — card/day-sep/
+**Verification of the UI** is jsdom, not a browser: 56 assertions across both pages — card/day-sep/
 chip/audio rendering, live partials, search highlighting, theme persistence, all eight themes
 applying, settings panels and diagnostics. That catches structural breakage and reactive wiring, but
 not layout, `color-mix()` support, canvas rendering (jsdom has no canvas at all, so the scenes are

@@ -139,9 +139,24 @@ document.addEventListener('alpine:init', () => {
         .sort((a, b) => (a === 'mic' ? -1 : b === 'mic' ? 1 : c[b] - c[a]))
         .map((src) => ({ src, n: c[src] }));
     },
-    get groups() {
-      const out = [], seen = new Set();
-      for (const r of this.shown) { const d = dayLabel(r.t); if (!seen.has(d)) { seen.add(d); out.push(d); } }
+    /* Entries grouped by day, newest first, so each label sits directly above its
+       own cards. Live partials are attached to the "Today" group rather than
+       floating above every separator — otherwise they strand themselves between
+       TODAY and YESTERDAY when the range is narrow. */
+    get days() {
+      const out = [], index = new Map();
+      for (const r of this.shown) {
+        const label = dayLabel(r.t);
+        if (!index.has(label)) { index.set(label, { label, live: [], rows: [] }); out.push(index.get(label)); }
+        index.get(label).rows.push(r);
+      }
+      const live = this.liveRows;
+      if (live.length) {
+        // "Today" may not exist in the filtered set (e.g. last-hour with no finished segments)
+        const today = out.find((g) => g.label === 'Today');
+        if (today) today.live = live;
+        else out.unshift({ label: 'Now', live, rows: [], liveOnly: true });
+      }
       return out;
     },
     get statsText() {

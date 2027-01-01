@@ -48,52 +48,60 @@ const matrix = makeScene('matrix', 'Matrix', (ctx, w, h, st, t) => {
 
 /* ---- sunset: gradient sky, sun, drifting cloud bands ---- */
 const sunset = makeScene('sunset', 'Sunset', (ctx, w, h, st, t) => {
-  const horizon = h * 0.62;
+  const horizon = h * 0.60;
   const sky = ctx.createLinearGradient(0, 0, 0, horizon);
-  sky.addColorStop(0, '#1b1035');
-  sky.addColorStop(0.45, '#6b2b52');
-  sky.addColorStop(0.78, '#d4623c');
-  sky.addColorStop(1, '#f0a15a');
+  sky.addColorStop(0, '#1a1030');
+  sky.addColorStop(0.42, '#5c2547');
+  sky.addColorStop(0.74, '#b8503a');
+  sky.addColorStop(1, '#e89a55');
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, w, horizon);
 
-  // sun, slowly bobbing so the scene isn't frozen
-  const cx = w * 0.5, cy = horizon - h * 0.12 + Math.sin(t / 6000) * 6;
-  const r = Math.min(w, h) * 0.13;
-  const glow = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r * 3.2);
-  glow.addColorStop(0, 'rgba(255,214,150,0.55)');
+  // sun sits low and small; the old one was a huge grey disc that read as a stain
+  const cx = w * 0.5, cy = horizon - h * 0.07 + Math.sin(t / 6000) * 5;
+  const r = Math.min(w, h) * 0.055;
+  const glow = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r * 6);
+  glow.addColorStop(0, 'rgba(255,206,140,0.42)');
+  glow.addColorStop(0.35, 'rgba(255,150,90,0.14)');
   glow.addColorStop(1, 'rgba(255,150,90,0)');
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, w, horizon);
-  ctx.fillStyle = '#ffd9a0';
+  ctx.fillStyle = '#ffce8c';
   ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
 
-  // cloud bands
-  ctx.globalAlpha = 0.22;
-  for (let i = 0; i < 5; i++) {
-    const y = horizon - 30 - i * 26;
-    const off = ((t / (60 + i * 25)) % (w + 400)) - 200;
-    ctx.fillStyle = i % 2 ? '#ffb37a' : '#8a4a6b';
+  // thin cloud bands, low opacity so they don't turn into grey smears
+  for (let i = 0; i < 6; i++) {
+    const y = horizon - 18 - i * 22;
+    const off = ((t / (70 + i * 28)) % (w + 500)) - 250;
+    ctx.globalAlpha = 0.10;
+    ctx.fillStyle = i % 2 ? '#ffb37a' : '#7d3d5e';
     ctx.beginPath();
-    ctx.ellipse(off, y, 190 + i * 40, 9 + i * 2, 0, 0, Math.PI * 2);
+    ctx.ellipse(off, y, 220 + i * 60, 6 + i * 1.6, 0, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
 
-  // water with a shimmering reflection
+  // water with a soft shimmering column under the sun
   const sea = ctx.createLinearGradient(0, horizon, 0, h);
-  sea.addColorStop(0, '#3a2340');
-  sea.addColorStop(1, '#150e22');
+  sea.addColorStop(0, '#2e1c38');
+  sea.addColorStop(1, '#120c1e');
   ctx.fillStyle = sea;
   ctx.fillRect(0, horizon, w, h - horizon);
-  ctx.globalAlpha = 0.3;
+  const refl = ctx.createLinearGradient(0, horizon, 0, h);
+  refl.addColorStop(0, 'rgba(255,190,120,0.20)');
+  refl.addColorStop(1, 'rgba(255,190,120,0)');
+  ctx.fillStyle = refl;
+  ctx.fillRect(cx - w * 0.06, horizon, w * 0.12, h - horizon);
+  ctx.globalAlpha = 0.20;
   ctx.strokeStyle = '#ffc98a';
-  for (let i = 0; i < 26; i++) {
-    const y = horizon + 6 + i * ((h - horizon) / 26);
-    const wob = Math.sin(t / 500 + i) * 18;
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 20; i++) {
+    const y = horizon + 8 + i * ((h - horizon) / 20);
+    const wob = Math.sin(t / 620 + i * 0.9) * 14;
+    const spread = 40 + i * 5;
     ctx.beginPath();
-    ctx.moveTo(cx - 60 - i * 3 + wob, y);
-    ctx.lineTo(cx + 60 + i * 3 + wob, y);
+    ctx.moveTo(cx - spread + wob, y);
+    ctx.lineTo(cx + spread + wob, y);
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
