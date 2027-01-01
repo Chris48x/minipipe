@@ -104,6 +104,13 @@ pumping and the unzipping.
   bundled Mozilla root certs.
 - Delete everything by deleting the data folder.
 
+
+## Build from source
+
+See [**BUILDING.md**](BUILDING.md). Short version: `cargo build --release`, needs Rust 1.85+.
+
+tinyasr is vendored in `tinyasr/` because the crates.io release predates `Models::load_file`.
+
 ## Credits
 
 - [**tinyasr**](https://github.com/dkaraush/tinyasr) — dkaraush. The recognizer, the VAD bindings,
