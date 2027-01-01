@@ -33,7 +33,7 @@ const SCENES_JS: &str = include_str!("../web/scenes.js");
 
 const PREROLL: usize = 3200;      // 200 ms kept before speech onset
 const MIN_SEG_S: f32 = 1.2;       // minimum segment buffer (s) — blips and half-words never get a decode
-const MUSIC_FLAT_GATE: f32 = 0.05; // spectral flatness above this (system audio) = music, not speech
+const MUSIC_FLAT_GATE: f32 = music::MUSIC_MIN; // flatness above this (system audio) = music, not speech
 
 struct Segment { src: String, ts: i64, pcm: Vec<f32> }
 
@@ -652,6 +652,31 @@ fn parse_wav(b: &[u8]) -> (Vec<f32>, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_audio_is_not_classified_as_music() {
+        // Chris's v3 log dropped a 24.2s segment with "flatness 1.000". mean_flatness used
+        // to return 1.0 when no frame cleared the energy gate, and 1.0 sits above the music
+        // gate, so effectively-silent audio was silently thrown away as music.
+        let silence = vec![0.0f32; 16000 * 24];
+        assert!(music::mean_flatness(&silence, 0.01) < MUSIC_FLAT_GATE,
+            "silence must stay below the music gate");
+        // and too-short input takes the same path
+        assert!(music::mean_flatness(&[0.0f32; 32], 0.01) < MUSIC_FLAT_GATE);
+    }
+
+    #[test]
+    fn music_gate_direction() {
+        // Speech is harmonic (low flatness), music is broadband (higher). A pure tone must
+        // read as music and white noise must read even higher.
+        let tone: Vec<f32> = (0..16000).map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 16000.0).sin() * 0.5).collect();
+        let noise: Vec<f32> = (0..16000).map(|i| ((i * 1103515245 + 12345) % 1000) as f32 / 1000.0 - 0.5).collect();
+        let f_tone = music::mean_flatness(&tone, 0.01);
+        let f_noise = music::mean_flatness(&noise, 0.01);
+        assert!(f_tone < MUSIC_FLAT_GATE, "a pure 440Hz tone is about as tonal as it gets, {}", f_tone);
+        assert!(f_noise > f_tone, "white noise should be flatter than a tone: {} vs {}", f_noise, f_tone);
+    }
+
     #[test]
     fn echo_detection() {
         // the Windows log's actual mic/system pairs

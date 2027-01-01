@@ -1,21 +1,26 @@
-// Music vs speech: spectral flatness.
-// Music is tonal — energy sits in a few harmonics, so the power spectrum is spiky and
-// flatness (geometric mean / arithmetic mean of bin powers) is very low. Speech is a
-// noisy formant mix — bins are spread out, flatness is several times higher.
+// Music vs speech: spectral flatness (geometric mean / arithmetic mean of bin powers).
+// Measured against real audio on Chris's machine (see the v3 log): speech is strongly
+// harmonic and scores very low, ~0.001–0.02. Music carries percussion, cymbals and
+// broadband mixing, which spreads the bins and scores higher, ~0.05–0.2. So HIGH flatness
+// means music here, and the gate in main.rs fires above 0.05.
+// An earlier version of this comment had it backwards; the behaviour was always the
+// latter, and MUSIC_MAX below was dead code disagreeing with it.
 // Per-frame: 1024-sample Hann window (64 ms), 512 hop; frames below an energy gate are
 // skipped so silence doesn't poison the average.
 
 const N: usize = 1024;
 const HOP: usize = 512;
-/// Mean flatness below this = music (tuned 2026-12-30 against real speech + music samples).
-pub const MUSIC_MAX: f32 = 0.10;
+/// Music scores ABOVE this; the caller in main.rs is what applies it.
+pub const MUSIC_MIN: f32 = 0.05;
 
 /// Mean spectral flatness over the energetic frames of 16 kHz mono pcm.
 /// `gate`: minimum frame RMS to count (silence/hum shouldn't poison the average);
 /// frames are weighted by their energy, so loud tonal music dominates the result.
-/// Low (~< 0.1) = tonal music; high (~> 0.2) = speech. Empty/quiet input → 1.0 (never music).
+/// Low (~0.001–0.02) = speech; high (~0.05–0.2) = music.
+/// Returns 0.0 when there are no frames above the energy gate, i.e. effectively silence —
+/// it must stay below MUSIC_MIN so quiet audio isn't discarded as music.
 pub fn mean_flatness(pcm: &[f32], gate: f32) -> f32 {
-    if pcm.len() < N { return 1.0; }
+    if pcm.len() < N { return 0.0; }
     let win: Vec<f32> = (0..N).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / (N - 1) as f32).cos()).collect();
     let mut re = vec![0f32; N];
     let mut im = vec![0f32; N];
@@ -51,7 +56,7 @@ pub fn mean_flatness(pcm: &[f32], gate: f32) -> f32 {
         }
         pos += HOP;
     }
-    if wsum <= 0.0 { return 1.0; }
+    if wsum <= 0.0 { return 0.0; }
     (acc / wsum) as f32
 }
 

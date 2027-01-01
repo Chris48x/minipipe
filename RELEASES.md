@@ -18,6 +18,45 @@ system audio.
 
 ---
 
+## v3.0 — confirmed on Windows
+
+**Status: Confirmed.** Chris ran it on his own machine for ~7.5 hours across five restarts
+(13:31–21:00) and reported it working flawlessly. 396 segments logged, 45 minutes of audio decoded,
+no errors, no crashes, no stalls in the log.
+
+**What the log actually proves**, from `minipipe.log`:
+
+- **Background mode works, both ways.** Toggling it logs `decoder threads now 2 (background mode on)`
+  and `now 16 (background mode off)` **without a restart**, which was the point of the v2.10 change.
+  It's also honoured at startup: across five launches the thread count matched the saved `bg` flag
+  every single time (bg on → 2, off → 16).
+- **Device names resolve.** `capture[mic]: Microphone (Maono AU-PM401)` and
+  `capture[system]: Speakers (Realtek(R) Audio)` — the v2.8 friendly-name fix holds.
+- **Decode speed** measured from Chris's own log: 175 system segments, 41.4 min of audio in 60.1s of
+  decode (**41.3× realtime**); 61 mic segments, 3.7 min in 7.4s (**29.6×**). That's with beam 8 and
+  live partials on, so background mode's 2-thread cap is not costing much.
+- Music skip fired 9 times, echo dedupe twice (`dropped as echo of [mic] at +-32s`), VAD correctly
+  rejected 149 short non-speech segments.
+
+**Bug fixed while reading that log.** A 24.2s segment was logged as
+`skipped as music (flatness 1.000)`. `mean_flatness` returned `1.0` when no frame cleared the energy
+gate — i.e. effectively silence — and 1.0 sits above the music gate, so quiet audio was silently
+discarded as music. It now returns `0.0`. Two tests added: silent audio must stay below the gate, and
+a pure 440 Hz tone must read as more tonal than white noise.
+
+Also corrected a comment that had the flatness direction backwards. `music.rs` claimed music is *low*
+flatness and speech high; the code and Chris's log both show the opposite — speech is harmonic and
+scores ~0.001–0.02, music with percussion and broadband mixing scores ~0.05–0.2. The dead `MUSIC_MAX`
+constant that disagreed with the actual gate is now `MUSIC_MIN` and is what the caller uses.
+
+**Version string.** `Cargo.toml` was still `0.1.0`, so the banner read "minipipe 0.1.0" through the
+whole v2.x line. Now `3.0.0`.
+
+**Still unconfirmed:** the UI has never been seen in a real browser. Chris's screenshot showed the
+day-grouping bug and the fixed 920px measure, and both are fixed, but the glass panels, the eight
+themes and the four canvas scenes are verified only by jsdom — which cannot render. Treat the visual
+result as Chris's next screenshot, not as confirmed.
+
 ## v2.10 — untested
 
 **Status: Built.** `cargo test --release` 3/3, Windows GUI + console exes cross-compiled with the
