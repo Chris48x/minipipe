@@ -85,7 +85,12 @@ from then on. Installing one switches to it immediately and sets the language to
 
 ---
 
-**38 recognizers covering 73 language codes, 1.36 GB if you install all of them.** Most people need one or two.
+**38 recognizers, 1.36 GB if you install all of them.** Most people need one or two.
+
+The filenames carry 73 distinct language codes between them. tinyasr's own README claims 75 languages,
+which I have not reconciled — the difference is probably script variants (Chinese simplified vs
+traditional, Japanese kanji/hiragana/katakana) that share a recognizer rather than getting their own
+code. Treat the filenames as authoritative: the code a `.tzf` actually reports is what you can select.
 
 Two notes:
 

@@ -96,8 +96,8 @@ Everything else is one click away in **Settings → Transcription**:
 | `pl-cs-sk.tzf` | 31.8 MB | Polish, Czech, Slovak |
 | `tr-az.tzf` | 31.3 MB | Turkish, Azerbaijani |
 
-**38 recognizers, 73 languages** — [the full list by region](LANGUAGES.md), from Bulgarian and
-Bengali to Tatar, Sinhala and Kyrgyz.
+**38 recognizers** — [the full list by region](LANGUAGES.md), from Bulgarian and
+Bengali to Tatar, Sinhala and Kyrgyz. The filenames carry 73 distinct language codes between them.
 
 The in-app list is fetched live from GitHub rather than hardcoded, so it always matches what's
 published. Installing a recognizer switches to it immediately and sets the language to match — no
