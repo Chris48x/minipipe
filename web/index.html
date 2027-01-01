@@ -44,7 +44,7 @@
   <button @click="togglePause()" :class="{on:paused}" x-text="paused ? 'Resume' : 'Pause'"
           :title="paused ? 'Resume logging' : 'Stop logging (capture keeps running)'"></button>
 
-  <a class="spacer" href="/settings" style="text-decoration:none"><button type="button">⚙ Settings</button></a>
+  <a class="plain spacer" href="/settings"><button type="button">⚙ Settings</button></a>
 </header>
 
 <main class="wrap">
@@ -67,8 +67,8 @@
   <div class="feed">
 
     <template x-if="err">
-      <div class="card" style="border-left-color:var(--bad)">
-        <div class="chead"><span class="tag" style="color:var(--bad);border-color:var(--bad)">offline</span></div>
+      <div class="card error">
+        <div class="chead"><span class="tag error">offline</span></div>
         <div class="txt">minipipe isn't answering. Retrying every few seconds — if this persists, check the tray icon.</div>
       </div>
     </template>
@@ -86,7 +86,7 @@
     </template>
 
     <template x-if="shown.length">
-      <div style="display:contents">
+      <div class="contents">
         <template x-for="g in groups" :key="g"><div class="daysep" x-text="g"></div></template>
 
         <template x-for="r in shown" :key="key(r)">

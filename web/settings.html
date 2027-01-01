@@ -18,15 +18,15 @@
       <option :value="s.value" x-text="s.label"></option>
     </template>
   </select>
-  <select :value="theme" @change="setTheme($event.target.value)" title="Theme" aria-label="Theme" style="margin-left:auto">
+  <select :value="theme" @change="setTheme($event.target.value)" title="Theme" aria-label="Theme" class="push">
     <template x-for="t in $store.themes" :key="t.value">
       <option :value="t.value" x-text="t.label"></option>
     </template>
   </select>
-  <a href="/" style="text-decoration:none"><button type="button">← Back to the log</button></a>
+  <a class="plain" href="/"><button type="button">← Back to the log</button></a>
 </header>
 
-<main class="wrap" style="padding-top:16px">
+<main class="wrap top">
 
   <template x-if="loading">
     <section class="panel"><p class="hint tight">Loading settings…</p></section>
@@ -47,7 +47,7 @@
       <div class="meter"><i data-meter="system"></i></div>
       <button @click="test('system')">Test (3 s)</button>
     </div>
-    <div class="row" x-show="testSrc"><span class="hint tight" x-text="testSrc + ': ' + testout" style="flex:1"></span></div>
+    <div class="row" x-show="testSrc"><span class="hint tight grow" x-text="testSrc + ': ' + testout"></span></div>
     <p class="hint">Both use your Windows default device — switch defaults in the sound panel and minipipe
     follows. System audio is the mix coming out of your speakers (WASAPI loopback), logged as one source.
     A bar that never moves means the device itself is silent or muted, not minipipe. <b>Test</b> captures
@@ -59,7 +59,7 @@
 
     <div class="row">
       <label class="toggle field"><input type="checkbox" x-model="s.bg" @change="saveBg()"> Background mode</label>
-      <span class="hint tight" x-text="bgHint" style="flex:1;min-width:280px"></span>
+      <span class="hint tight grow-wide" x-text="bgHint"></span>
     </div>
 
     <div class="row">
@@ -89,7 +89,7 @@
     </div>
 
     <div class="row">
-      <label class="field" style="flex:1;min-width:260px">Install another language
+      <label class="field wide">Install another language
         <select x-model="pick">
           <template x-if="!avail.length"><option value="">Everything is installed</option></template>
           <template x-for="a in avail" :key="a.name">
@@ -99,7 +99,7 @@
       </label>
       <button class="primary" :disabled="!pick || installing" @click="install()"
               x-text="installing ? 'Installing…' : 'Install'"></button>
-      <span class="hint tight" x-text="modelmsg" style="flex-basis:100%"></span>
+      <span class="hint tight full" x-text="modelmsg"></span>
     </div>
 
     <div class="row">
@@ -127,14 +127,14 @@
     <div class="row">
       <label class="toggle field"><input type="checkbox" x-model="s.audio" @change="save('audio')"> Store audio too (wav files)</label>
       <label class="field">Keep audio for <b>x</b> days
-        <input type="number" x-model="s.days" min="1" max="3650" style="width:110px" @change="save('days')">
+        <input type="number" x-model="s.days" min="1" max="3650" class="narrow" @change="save('days')">
       </label>
       <button @click="prune()">Delete old audio now</button>
       <button class="danger" @click="delall()">Delete all audio now</button>
     </div>
     <div class="row">
       <a href="/api/export"><button type="button">Export (download all JSONL)</button></a>
-      <label class="field" style="flex:1">Import JSONL
+      <label class="field grow">Import JSONL
         <textarea x-model="importbox" rows="3" placeholder="paste JSONL lines here…"></textarea>
       </label>
       <button class="primary" @click="importJsonl()">Import</button>
@@ -147,13 +147,13 @@
     <h2>System</h2>
     <div class="row">
       <label class="field">Port <span class="hint tight">(restart required)</span>
-        <input type="number" x-model="s.port" min="1024" max="65535" style="width:110px" @change="save('port')">
+        <input type="number" x-model="s.port" min="1024" max="65535" class="narrow" @change="save('port')">
       </label>
       <label class="field">Decoding threads <span class="hint tight">(0 = every core)</span>
-        <input type="number" x-model="s.threads" min="0" max="64" style="width:110px" @change="save('threads')">
+        <input type="number" x-model="s.threads" min="0" max="64" class="narrow" @change="save('threads')">
       </label>
       <label class="field">Background mode threads
-        <input type="number" x-model="s.bg_threads" min="1" max="16" style="width:110px" @change="saveBg()">
+        <input type="number" x-model="s.bg_threads" min="1" max="16" class="narrow" @change="saveBg()">
       </label>
       <label class="toggle field"><input type="checkbox" x-model="s.browser" @change="save('browser')"> Open browser on start</label>
       <label class="toggle field"><input type="checkbox" x-model="s.autostart" @change="save('autostart')"> Start with Windows</label>

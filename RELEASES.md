@@ -46,7 +46,9 @@ served from the binary via `include_bytes!` (`/app.css`, `/app.js`, `/theme.js`,
 the UI works with no network.
 
 **Eight themes**: Tokyo Night (new default), Rosé Pine, Gruvbox, Ayu Mirage, Light, Nord, Solarized,
-High contrast. The palette list lives once in `web/theme.js`, which both pages load in `<head>` to
+High contrast. They are not just recolours — each gets its own character: High contrast drops the
+blur and shadows for hard edges and thicker source rails, Nord and Solarized tighten the corners,
+Light leans on shadow instead of border, Rosé Pine is rounder and airier. The palette list lives once in `web/theme.js`, which both pages load in `<head>` to
 apply the stored theme before first paint; `app.js` and the picker's `<option>`s read from it rather
 than hardcoding copies.
 
@@ -67,7 +69,14 @@ The level meters deliberately stay outside Alpine. They update 4×/s; putting th
 re-render the whole tree that often, so they are written straight to `style.width` on a plain
 `setInterval`.
 
-**Verification of the UI** is jsdom, not a browser: 43 assertions across both pages — card/day-sep/
+**Polish pass.** System audio was gold in all eight themes; it's now each palette's own orange or
+coral (Tokyo `#ff9e6b`, Gruvbox `#fe8019`, Solarized `#cb4b16`, Nord `#d08770`, …), and the search
+highlight derives from `--acc` via `color-mix()` instead of being a stray gold everywhere. Motion is
+real now: staggered card entrance (capped at twelve so a 1000-card list doesn't take a second to
+settle), lift-on-hover, springy chip press, animated toast, and `prefers-reduced-motion` respected
+throughout. The 19 one-off inline `style=` attributes are gone, replaced by layout utilities.
+
+**Verification of the UI** is jsdom, not a browser: 47 assertions across both pages — card/day-sep/
 chip/audio rendering, live partials, search highlighting, theme persistence, all eight themes
 applying, settings panels and diagnostics. That catches structural breakage and reactive wiring, but
 not layout, `color-mix()` support, canvas rendering (jsdom has no canvas at all, so the scenes are
