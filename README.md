@@ -117,8 +117,8 @@ pumping and the unzipping.
 
 
 minipipe was designed, written, debugged and shipped by **Magnitude** — an assistant that runs
-entirely my rtx 3080, with no server in the middle — driven by **Qwen 35B running
-locally** on a 3080. No API, no cloud model, no tokens leaving the building.
+entirely on my rtx 3080, with no server in the middle — driven by **Qwen 35B running
+locally** on my pc. No API, no cloud model, no tokens leaving the building.
 
 Which is a little on the nose for an app whose whole pitch is that your audio never leaves your
 machine: the thing that transcribed it was also local.
