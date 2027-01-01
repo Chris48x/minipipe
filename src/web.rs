@@ -35,11 +35,12 @@ pub fn serve(ctx: Arc<WebCtx>, ui: &'static str, settings_ui: &'static str, alpi
         let Ok(mut s) = s else { continue };
         let ctx = ctx.clone();
         let status = status.clone();
-        std::thread::spawn(move || { let _ = handle(&mut s, &ctx, ui, settings_ui, alpine, css, js, theme, scenes, &status); });
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        std::thread::spawn(move || { let _ = handle(&mut s, &ctx, port, ui, settings_ui, alpine, css, js, theme, scenes, &status); });
     }
 }
 
-fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui: &str, alpine: &str, css: &str, js: &str, theme: &str, scenes: &str, status: &Arc<AtomicUsize>) -> std::io::Result<()> {
+fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, port: u16, ui: &str, settings_ui: &str, alpine: &str, css: &str, js: &str, theme: &str, scenes: &str, status: &Arc<AtomicUsize>) -> std::io::Result<()> {
     let mut buf = Vec::with_capacity(8192);
     let mut tmp = [0u8; 8192];
     let req = loop {
@@ -58,6 +59,42 @@ fn handle(s: &mut std::net::TcpStream, ctx: &Arc<WebCtx>, ui: &str, settings_ui:
         Some((p, q)) => (p.to_string(), q.to_string()),
         None => (raw.to_string(), String::new()),
     };
+
+    // ---- Host/Origin checks ----
+    // The server binds 127.0.0.1, but any web page you visit can still reach it: a
+    // browser will happily fetch http://127.0.0.1:8421/api/delete_audio. Checking Host
+    // rejects DNS-rebinding (a domain pointed at 127.0.0.1 resolves to us but sends a
+    // Host we don't recognise); checking Origin rejects cross-site reads and writes.
+    let mut host = String::new();
+    let mut origin = String::new();
+    for l in head.lines().skip(1) {
+        let Some((k, v)) = l.split_once(':') else { continue };
+        match k.trim().to_ascii_lowercase().as_str() {
+            "host" => host = v.trim().to_string(),
+            "origin" => origin = v.trim().to_string(),
+            _ => {}
+        }
+    }
+        let host_ok = host.is_empty()
+        || ["127.0.0.1", "localhost", "[::1]"].iter().any(|h| host == *h || host.starts_with(&format!("{h}:")));
+    if !host_ok {
+        crate::logln!("ui: rejected request with Host {host:?}");
+        return resp(s, "text/plain", b"bad host");
+    }
+    // Origin is sent by browsers on cross-site requests and on same-origin POSTs. Absent is
+    // fine (curl, the tray, direct navigation); anything else must be us.
+    if !origin.is_empty() && origin != "null" && origin != format!("http://127.0.0.1:{port}") && origin != format!("http://localhost:{port}") {
+        crate::logln!("ui: rejected request from Origin {origin:?}");
+        return resp(s, "text/plain", b"bad origin");
+    }
+
+    // ---- mutations are POST-only ----
+    // GET is supposed to be safe, and a browser or an <img src> can trigger it. These four
+    // change state, so they refuse GET outright.
+    const MUTATIONS: [&str; 4] = ["/api/pause", "/api/prune", "/api/delete_audio", "/api/test"];
+    if MUTATIONS.contains(&path.as_str()) && method != "POST" {
+        return resp(s, "text/plain", b"use POST");
+    }
 
     if path == "/" || path == "/index.html" {
         return resp(s, "text/html; charset=utf-8", ui.as_bytes());

@@ -35,6 +35,20 @@ const PREROLL: usize = 3200;      // 200 ms kept before speech onset
 const MIN_SEG_S: f32 = 1.2;       // minimum segment buffer (s) — blips and half-words never get a decode
 const MUSIC_FLAT_GATE: f32 = music::MUSIC_MIN; // flatness above this (system audio) = music, not speech
 
+/// Backlog of finished-but-undecoded segments. Each one holds its own PCM (a 120 s segment is
+/// ~7.7 MB), and the channel used to be unbounded — if decoding fell behind, memory grew without
+/// limit. Counted in seconds of audio rather than segment count, which is what actually matters.
+static QUEUED_SECS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+pub fn queued_secs() -> i64 { QUEUED_SECS.load(Ordering::Relaxed).max(0) }
+
+/// Drop the newest segment past this much queued audio (~15 min). Capturing continues, so this
+/// costs the dropped span rather than stalling the machine.
+const MAX_QUEUED_SECS: i64 = 900;
+
+/// Set by --verbose-log: put full transcripts back into minipipe.log. Off by default, so the
+/// diagnostic log carries metadata only and the JSONL stays the single place text lives.
+static VERBOSE_LOG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 struct Segment { src: String, ts: i64, pcm: Vec<f32> }
 
 struct Seg {
@@ -113,7 +127,13 @@ impl Seg {
                     // real speech barely crosses p > 0.5, so the buffer length is the metric.
                     if (pcm.len() as f32 / 16000.0) >= MIN_SEG_S {
                         self.clear_live();
-                        let _ = tx.send(Segment { src: self.src.clone(), ts: self.start_ts, pcm });
+                        let secs = (pcm.len() as f32 / 16000.0) as i64;
+                        if QUEUED_SECS.fetch_add(secs, Ordering::Relaxed) + secs > MAX_QUEUED_SECS {
+                            QUEUED_SECS.fetch_sub(secs, Ordering::Relaxed);
+                            logln!("[{}] backlog over {}s — dropped {:.1}s segment", self.src, MAX_QUEUED_SECS, secs as f32);
+                        } else {
+                            let _ = tx.send(Segment { src: self.src.clone(), ts: self.start_ts, pcm });
+                        }
                     } else if std::env::var("MINIPIPE_DEBUG").is_ok() {
                         logln!("[{}] dropped {}s buffer / {:.2}s speech", self.src, pcm.len() as f32 / 16000.0, self.speech);
                     }
@@ -303,6 +323,7 @@ fn main() {
         if has("--no-mic") { s.mic = false; }
         if has("--no-system") { s.system = false; }
         if has("--no-browser") { s.browser = false; }
+        if has("--verbose-log") { VERBOSE_LOG.store(true, std::sync::atomic::Ordering::Relaxed); }
         if has("--autostart") { s.autostart = true; }
         if has("--no-autostart") { s.autostart = false; }
         set.replace(s);
@@ -473,6 +494,7 @@ fn worker(models: Arc<models::Slot>, store: Arc<store::Store>, set: Arc<settings
         let t0 = Instant::now();
         let conf = set.get();
         let dur = seg.pcm.len() as f32 / 16000.0;
+        QUEUED_SECS.fetch_sub(dur as i64, Ordering::Relaxed);
         // Opt-in music filter, system audio only: speech (even quiet mic speech) scores spectral
         // flatness ~0.001–0.02, music 0.05–0.2. The 0.05 gate fires on clearly tonal audio and
         // leaves voice untouched — that's why it's opt-in and off the mic path entirely.
@@ -521,7 +543,19 @@ fn worker(models: Arc<models::Slot>, store: Arc<store::Store>, set: Arc<settings
         recent.push((seg.ts, seg.src.clone(), norm));
         if recent.len() > 24 { recent.drain(..recent.len() - 24); }
         match store.push(&seg.src, seg.ts, &seg.pcm, text.clone(), conf.audio) {
-            Ok(_) => logln!("[{}] {:.1}s audio / {:.2}s decode ({:.1}x): {}", seg.src, dur, dt, dur / dt.max(0.001), text.replace('\n', " ")),
+            Ok(_) => {
+                // The JSONL is the source of truth for what was said. minipipe.log is a
+                // diagnostic file, so by default it carries metadata only — previously it
+                // duplicated the full transcript, which meant the day's conversations (and
+                // anything private in them) sat in plaintext beside the JSONL for no reason.
+                // --verbose-log puts the text back.
+                if VERBOSE_LOG.load(std::sync::atomic::Ordering::Relaxed) {
+                    logln!("[{}] {:.1}s audio / {:.2}s decode ({:.1}x): {}", seg.src, dur, dt, dur / dt.max(0.001), text.replace('\n', " "));
+                } else {
+                    let words = text.split_whitespace().count();
+                    logln!("[{}] {:.1}s audio / {:.2}s decode ({:.1}x), {} words", seg.src, dur, dt, dur / dt.max(0.001), words);
+                }
+            }
             Err(e) => logln!("store: {e}"),
         }
     }
@@ -726,5 +760,50 @@ mod tests {
         let back = store::parse_entry(&line).unwrap();
         assert_eq!(back.text, e.text);
         assert_eq!(back.src, "mic");
+    }
+
+    #[test]
+    fn malformed_jsonl_is_tolerated() {
+        // The log is a plain file on disk; a truncated write or a hand-edit shouldn't crash
+        // startup or silently drop the good lines around it.
+        assert!(store::parse_entry("").is_none());
+        assert!(store::parse_entry("not json at all").is_none());
+        assert!(store::parse_entry("{").is_none());
+        assert!(store::parse_entry("{\"t\":123}").is_none(), "no src means not an entry");
+        assert!(store::parse_entry("{\"src\":42,\"t\":1}").is_none(), "non-string src");
+        assert!(store::parse_entry("[]").is_none());
+        // well-formed but partial: these should parse with defaults
+        let e = store::parse_entry("{\"src\":\"mic\"}").unwrap();
+        assert_eq!(e.src, "mic");
+        assert_eq!(e.t, 0);
+        assert_eq!(e.text, "");
+        // escapes the old hand-rolled parser got wrong
+        let e = store::parse_entry(r#"{"src":"mic","t":1,"text":"a\"b\nc\u0041"}"#).unwrap();
+        assert_eq!(e.text, "a\"b\ncA");
+        // a trailing newline, as every real line has
+        assert!(store::parse_entry("{\"src\":\"system\",\"t\":5}").is_some());
+    }
+
+    #[test]
+    fn audio_deletion_survives_a_restart() {
+        // delete_all_audio used to clear `file` in memory only. The JSONL kept its reference, so
+        // the next launch read it straight back and offered audio that had been deleted.
+        let tmp = std::env::temp_dir().join(format!("mp-del-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let store = store::Store::new(tmp.clone()).expect("open store");
+        store.push("mic", 1798730174, &[0.0f32; 16000], "one".into(), true).expect("push");
+        assert!(std::fs::read_dir(tmp.join("audio")).is_ok());
+        assert_eq!(store.delete_all_audio(), 1);
+
+        // reopen from disk: this is the restart
+        let reopened = store::Store::new(tmp.clone()).expect("reopen");
+        let entries = reopened.count();
+        assert_eq!(entries, 1, "the entry itself must survive");
+        // and it must not still point at a wav
+        let body = std::fs::read_to_string(
+            std::fs::read_dir(tmp.join("log")).map(|mut rd| rd.next().unwrap().unwrap().path()).unwrap())
+            .unwrap();
+        assert!(!body.contains("\"file\""), "jsonl must not keep a dead reference: {body}");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
