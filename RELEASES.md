@@ -18,6 +18,39 @@ system audio.
 
 ---
 
+## v3.1.1 — built, not yet run on Windows
+
+**Status: Built.** tinyasr bumped to **0.2.0**. `cargo test --release` 8/8, Linux file-ingest smoke
+test clean (3.8 s and 20.6 s segments, 0.06 s / 0.34 s decode = 60–64x realtime, up from ~55x on the
+same clip), web UI served. Both Windows exes cross-compiled with the shipping flags (GUI subsystem 2,
+console subsystem 3), 44,579,328 bytes each. Nothing here has been run on Windows.
+
+**tinyasr `c2e03f26` -> `1aeee838` ("version 0.2.0", 2027-01-02).** 111 commits, 31 files. Reviewed
+before taking it: still Apache-2.0, still **zero dependencies**, still `#![deny(unsafe_code)]`, and
+still no `build.rs` - the properties that made vendoring it cheap are unchanged. The new code is
+`src/tpnc.rs` (2,393 lines, the paragraph/punctuation-restoration model) plus substantial work in
+kernels, model, session, context, tinypar and text. `tinyasr::version()` is now 11.
+
+The vendored copy at `tinyasr/` is byte-identical to the upstream tree at that commit (`diff -rq`
+over `src/` and `include/`, plus `Cargo.toml` and `LICENSE`).
+
+**No code changes were needed.** The API minipipe uses - `Models::load`/`load_file`,
+`Models::set_threads`, `Transcription::new`/`push`/`finish`, `Vad::from_onnx`/`chunk` - is unchanged,
+so this is a pure dependency bump.
+
+**Model downloads re-pinned to `1aeee838`.** The recognizer list in Settings is fetched from the repo
+at a pinned commit; that pin moved with the library so downloads match the vendored version. Upstream
+now ships `tinypar.tpar.gz` (714 KB, the paragraph model) and `tinylid.bin.gz` alongside the 40
+recognizers; the listing filter already allowed `.tpar.gz` and skips `tinylid`, which minipipe doesn't
+use.
+
+**The embedded model is unchanged, deliberately.** Upstream 0.2.0 introduces a model-version rule
+(`models.json`: each model file declares the minimum `tinyasr::version()` it needs). The baked-in
+`en-ru-uk.tzf` is model v10, which stays valid at library v11, and its bytes are byte-identical to
+what the repo serves at both commits (sha256 `78ab8bfd...`). Upstream also added `en.tzf` (v11,
+English-only regional variants) - a larger file and no Russian/Ukrainian, so it isn't a drop-in for
+the default. Install it from Settings if you want it.
+
 ## v3.1 — untested on Windows
 
 **Status: Built.** `cargo test --release` 8/8, jsdom UI harness 56/56, both Windows exes

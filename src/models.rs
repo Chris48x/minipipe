@@ -85,7 +85,7 @@ pub fn installed(d: &Path) -> Vec<Installed> {
 /// fails to load on every start. Returns the on-disk file name.
 /// Pinned upstream commit. `main` moves, so a model that worked yesterday can silently be a
 /// different file tomorrow — and it's executed as a neural net, not just read.
-const PINNED_REV: &str = "c2e03f26";
+const PINNED_REV: &str = "1aeee838";
 /// Refuse anything bigger than this unzipped. The recognizers are 30–40 MB; 256 MB is a runaway.
 const MAX_UNZIP_BYTES: u64 = 256 << 20;
 
